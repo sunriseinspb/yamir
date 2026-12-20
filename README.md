@@ -4,7 +4,7 @@
 
 YAMIR is a local dashboard for Apple Health and wearable data. Compare sleep, bedroom CO₂ and reaction time on one timeline. Your measurements stay in a SQLite database on your computer.
 
-**[Try the 35-day demo offline](#try-the-demo)** · [Run locally](#run-locally) · [Import your data](#import-your-data) · [Русская версия](README.ru.md)
+**[Try the live demo](https://sunriseinspb.github.io/yamir/?lang=en)** · [Run locally](#run-locally) · [Import your data](#import-your-data) · [Русская версия](README.ru.md)
 
 ![YAMIR showing a short night, a 35-day timeline and four simulated EEG channels](media/preview.gif)
 
