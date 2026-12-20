@@ -11,6 +11,16 @@ yamir/*
 memory_plane/*
 !memory_plane/*.py
 !memory_plane/yamir_radar_curated_*.json
+!memory_plane/yamir_public_library/
+memory_plane/yamir_public_library/*
+!memory_plane/yamir_public_library/03_evidence/
+memory_plane/yamir_public_library/03_evidence/*
+!memory_plane/yamir_public_library/03_evidence/findings/
+memory_plane/yamir_public_library/03_evidence/findings/*
+!memory_plane/yamir_public_library/03_evidence/findings/*.md
+!memory_plane/yamir_public_library/05_measurement/
+memory_plane/yamir_public_library/05_measurement/*
+!memory_plane/yamir_public_library/05_measurement/*.md
 !scripts/
 scripts/*
 !scripts/yamir_hub_server.py
