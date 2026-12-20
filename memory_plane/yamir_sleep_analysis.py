@@ -28,6 +28,26 @@ MAJOR_AWAKENING_MIN = 25.0
 SPLIT_NIGHT_BREAK_MIN = 30.0
 HR_AROUSAL_DELTA_BPM = 18.0
 HR_AROUSAL_FLOOR_BPM = 76.0
+_MULTIMODAL_KEYS = (
+    "eog_corr_af7_af8", "spindle_burst_rate", "emg_high_ratio",
+    "resp_rr_cv", "ppg_pwa_drop_ratio", "delta_hbo2_cort",
+)
+
+
+def _import_biosignal_dsp() -> Any | None:
+    try:
+        from yamir_core.biosignal_dsp import score_sleep_epoch_multimodal
+    except ImportError:
+        from pathlib import Path
+        import sys
+        core_pkg = Path(__file__).resolve().parent.parent / "packages" / "yamir-core"
+        if core_pkg.is_dir() and str(core_pkg) not in sys.path:
+            sys.path.insert(0, str(core_pkg))
+        try:
+            from yamir_core.biosignal_dsp import score_sleep_epoch_multimodal
+        except ImportError:
+            return None
+    return score_sleep_epoch_multimodal
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -516,6 +536,10 @@ def _analyze_muse_overnight_ro(
     live_epochs = len(spans)
     empty_epochs = sum((_safe_float(ep.get("windows")) or 0) <= 0 for ep in epochs_rows)
     eeg_counts = {"deep_n3": 0, "light_rem": 0, "wake": 0}
+    mm_scorer = _import_biosignal_dsp()
+    mm_counts = {"wake": 0.0, "n1_n2_light": 0.0, "rem": 0.0, "n3_deep": 0.0, "uncertain_light_rem": 0.0}
+    mm_epochs = 0
+    mm_entropies: list[float] = []
     last_live_dt: datetime | None = None
     first_live_dt: datetime | None = None
     bat_start: float | None = _safe_float(summary.get("battery_start_pct"))
@@ -532,6 +556,7 @@ def _analyze_muse_overnight_ro(
         first_live_dt = first_live_dt or left
         last_live_dt = et
         weight = (et - left).total_seconds() / 30
+        ep_weight = weight
         b_ep = _safe_float(mj.get("battery_pct"))
         if b_ep is not None:
             if bat_start is None:
@@ -541,6 +566,15 @@ def _analyze_muse_overnight_ro(
         if cls is None:
             continue
         eeg_counts[cls] += weight
+        has_mm_cue = any(
+            _safe_float(mj.get(k)) is not None and (k != "delta_hbo2_cort" or mj.get("fnirs_cortical_valid") is True)
+            for k in _MULTIMODAL_KEYS
+        )
+        if mm_scorer is not None and has_mm_cue:
+            ms = mm_scorer(mj)
+            mm_epochs += 1
+            mm_counts[ms["stage_label"]] += ep_weight
+            mm_entropies.append(float(ms["normalized_entropy"]))
         if has_reference and fitbit_stages:
             a, b = max(left, ref_start), min(et, ref_end)
             if b <= a:
@@ -626,6 +660,17 @@ def _analyze_muse_overnight_ro(
         "dominant_posture": summary.get("dominant_posture"),
         "posture_turns_count": summary.get("posture_turns_count"),
         "last_live_utc": last_live_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if last_live_dt else None,
+        "eeg_stage_probs_summary": {
+            "available": mm_epochs > 0,
+            "multimodal_epochs": mm_epochs,
+            "wake_min": round(mm_counts["wake"] * 0.5, 1) if mm_epochs else None,
+            "n1_n2_light_min": round(mm_counts["n1_n2_light"] * 0.5, 1) if mm_epochs else None,
+            "rem_min": round(mm_counts["rem"] * 0.5, 1) if mm_epochs else None,
+            "n3_deep_min": round(mm_counts["n3_deep"] * 0.5, 1) if mm_epochs else None,
+            "uncertain_light_rem_min": round(mm_counts["uncertain_light_rem"] * 0.5, 1) if mm_epochs else None,
+            "mean_entropy": round(sum(mm_entropies) / len(mm_entropies), 4) if mm_entropies else None,
+            "not_a_diagnosis": True,
+        },
     }
 
 

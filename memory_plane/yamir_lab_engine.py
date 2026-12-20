@@ -1746,6 +1746,7 @@ def get_full_lab_payload(
                     "median_action": rm.get("median_action"),
                     "median_comparison": rm.get("median_comparison"),
                     "delta": rm.get("delta_action_minus_comparison"),
+                    "state_space": rev.get("state_space"),
                 },
             }
         )

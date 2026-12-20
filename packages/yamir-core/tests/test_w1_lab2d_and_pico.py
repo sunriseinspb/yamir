@@ -127,10 +127,11 @@ class TestW1Lab2dAndPico(unittest.TestCase):
             self.assertEqual((extract_pdf_words_bbox(sym), extract_pdf_words_bbox(pdf, pdftotext_bin="/tmp/evil_pdftotext")), ([], []))
             self.assertEqual((extract_pdf_words_bbox(pdf, timeout_sec=True), extract_pdf_words_bbox(pdf, max_output_bytes=True)), ([], []))
             xhtml_ns = b'<html xmlns="http://www.w3.org/1999/xhtml"><body><doc><page><flow><block><line><word xMin="10" yMin="20" xMax="40" yMax="30">TSH</word></line></block></flow></page></doc></body></html>'
+            xhtml_poppler = b'<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">' + xhtml_ns
             xhtml_no_ns = b'<doc><page><word xMin="5" yMin="6" xMax="25" yMax="16">1.8</word></page></doc>'
             doctype_xml = b'<!DOCTYPE foo [<!ENTITY xxe "bad">]><doc><page><word xMin="1" yMin="1" xMax="2" yMax="2">&xxe;</word></page></doc>'
             with mock.patch("yamir_core.lab_table2d._resolve_allowed_bin", return_value="/usr/bin/pdftotext"):
-                for payload, exp_len in ((xhtml_ns, 1), (xhtml_no_ns, 1), (doctype_xml, 0)):
+                for payload, exp_len in ((xhtml_ns, 1), (xhtml_poppler, 1), (xhtml_no_ns, 1), (doctype_xml, 0)):
                     with mock.patch("subprocess.Popen", side_effect=lambda *a, p=payload, **k: _fake_popen(p)):
                         self.assertEqual(len(extract_pdf_words_bbox(pdf)), exp_len)
                 with mock.patch("subprocess.Popen", side_effect=lambda *a, **k: _fake_popen(xhtml_ns)):

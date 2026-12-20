@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 from typing import Any, Mapping, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
@@ -978,6 +979,40 @@ def load_latest_outdoor_weather_ro(
         return None
     finally:
         conn.close()
+
+
+def load_synoptic_pressure_episodes_ro(
+    live_db_path: Path | str | None, *, days: int = 14, end_date: date | str | None = None,
+    drop_threshold_hpa: float = 6.0, rise_threshold_hpa: float = 6.0, min_separation_hours: float = 36.0,
+) -> dict[str, Any]:
+    """Read `outdoor_weather_snapshots` strictly `mode=ro` and cluster synoptic pressure episodes."""
+    empty = {"available": False, "exposure_precision": "city_outdoor", "episodes": [], "episode_count": 0, "not_a_diagnosis": True}
+    if live_db_path is None: return empty
+    if isinstance(days, bool) or not isinstance(days, int) or not (1 <= days <= 365): raise ValidationError("days must be an integer in 1..365")
+    raw_db = Path(str(live_db_path)).expanduser()
+    if raw_db.is_symlink(): raise ValidationError("live_db_path must not be a symlink")
+    resolved = validate_safe_health_db_path(raw_db)
+    if resolved.is_symlink() or not resolved.is_file(): return empty
+    ref_end = datetime.now(timezone.utc).date() if end_date is None else (end_date if isinstance(end_date, date) and not isinstance(end_date, datetime) else validate_civil_date_str(str(end_date)))
+    start_iso, end_iso = (ref_end - timedelta(days=days - 1)).isoformat(), ref_end.isoformat()
+    try:
+        from yamir_core.n1_statespace import cluster_synoptic_episodes
+    except ImportError:
+        core_pkg = Path(__file__).resolve().parent.parent / "packages" / "yamir-core"
+        if core_pkg.is_dir() and str(core_pkg) not in sys.path: sys.path.insert(0, str(core_pkg))
+        try: from yamir_core.n1_statespace import cluster_synoptic_episodes
+        except ImportError: return empty
+    conn = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True, timeout=3.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outdoor_weather_snapshots'").fetchone(): return empty
+        rows = conn.execute("SELECT date, observed_at, pressure_hpa FROM outdoor_weather_snapshots WHERE date >= ? AND date <= ? ORDER BY observed_at ASC", (start_iso, end_iso)).fetchall()
+    except sqlite3.Error: return empty
+    finally: conn.close()
+    if not rows: return empty
+    res = cluster_synoptic_episodes([dict(r) for r in rows], drop_threshold_hpa=drop_threshold_hpa, rise_threshold_hpa=rise_threshold_hpa, min_separation_hours=min_separation_hours)
+    return {"available": True, "exposure_precision": "city_outdoor", **res, "not_a_diagnosis": True}
 
 
 def _load_recent_environment_snapshots(

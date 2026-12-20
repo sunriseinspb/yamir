@@ -100,6 +100,7 @@ Open [the practice profile](http://127.0.0.1:18794/?lang=en) and select January 
 - **See your usual range.** The [calculation engine](packages/yamir-core/README.md) shows the 10th, 50th and 90th percentiles when at least 24 of the preceding 30 days have readings. The selected day stays out of its own baseline.
 - **Track an experiment.** Record the condition you followed. A skipped day has its own status.
 - **Review lab results.** Check extracted values before saving. PDF text extraction may require `pdftotext`. The package does not include an image recognition model.
+- **Explore the Body & CNS Atlas.** Open **Me → Atlas** for an offline educational diagram with switchable **female & male body plates**, a **brain & CNS** sagittal cutaway, clickable organ pathways, plain-language signal & biomarker explainers, and a surface EEG electrode guide (`AF7`, `AF8`, `TP9`, `TP10`). No personal values enter the diagram (`sensor != organ`, not a diagnosis).
 
 ## Optional tools
 
@@ -115,6 +116,10 @@ After creating a personal profile, configure a trusted MCP client to run `python
 
 Out of the box, YAMIR runs in **Tier 0** (`0 MB` model weights, Python 3.12+ standard library and SQLite). Optional heavier workers can be attached on loopback and fall back cleanly to Tier 0 whenever unavailable:
 
+- **White-box biophysics & state-space N-of-1 (`yamir-core`, MIT):** Explainable ODE models (`biophysics.py`: Borbely sleep pressure, circadian light phase, caffeine cutoff window) and autocorrelation-aware state-space trial evaluation (`n1_statespace.py`, missing days never zero-filled).
+- **Interactive Body & Brain Atlas:** Local bilingual organ and biomarker overview inside the **Me** screen (`atlas-*.js`, `atlas-*.png`, zero external requests).
+- **Biosignal ring & DSP (`yamir-core`, MIT):** Bounded raw signal ring buffer (`biosignal_ring.py`: `EDF+`, JSONL.gz, optional Parquet) and pure-stdlib preprocessing (`biosignal_dsp.py`: optical MBLL/SCR, frontal PPG, IMU/respiration, conservative REM vs. N2 separation).
+- **Idempotent compute pull queue (`yamir_compute_queue.py`):** SQLite WAL job queue with lease-epoch fencing, fail-closed deletion propagation, and Bearer-only `/api/v1/compute/jobs/*` HTTP routes returning `system_proposal/pending_review` drafts only.
 - **Search Hook (zero-LLM FTS5 → optional local embedder):** Built-in unified search in **Lab → Science Radar** queries local starter evidence cards, measurement passports and saved radar items via SQLite FTS5 plus an EN↔RU term dictionary (`answer_verified: false`). An optional loopback embedder (`Ollama` / `LiteRT`, e.g. `embeddinggemma-2:270m` or `qwen3-embedding:0.6b`) can be added behind a strict abstain threshold with instant fallback to FTS5.
 - **Signal Hook (`YASA` calibration check):** Optional `yasa.bandpower` spectral validation can run over `extras/neurolab` two-phase eyes-open → eyes-closed calibration (strictly calibration, not sleep staging), falling back to built-in NumPy PSD.
 - **Lab OCR / VLM Hook:** Digital lab PDFs are parsed locally with 2D column-geometry extraction (`pdftotext -bbox-layout`, quarantining previous-result columns, preserving `<` / `>` comparators, `0` bytes to cloud, manual confirmation required). For scanned PDFs or photos, an optional local loopback VLM worker (`Qwen2.5-VL` or `MedGemma 2 E4B`) can propose draft rows with `auto_committed: false`; without it, YAMIR falls back to text extraction or manual review.

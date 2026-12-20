@@ -69,6 +69,15 @@ from memory_plane.yamir_cognitive import (
     get_cognitive_studio_payload_ro,
     record_cognitive_warmup_session,
 )
+from memory_plane.yamir_compute_queue import (
+    complete_job,
+    enqueue_compute_job,
+    fail_job,
+    get_queue_stats_ro,
+    heartbeat_job,
+    init_compute_queue_schema,
+    lease_next_job,
+)
 from memory_plane.yamir_day_plan import get_day_plan_ro, mutate_plan_step
 from memory_plane.yamir_day_synthesis import promote_synthesis_draft_to_trial
 from memory_plane.yamir_hub_api import (
@@ -219,8 +228,17 @@ STATIC_ALLOWLIST: dict[str, tuple[str, str, str]] = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8", "no-cache"),
     "/sw.js": ("sw.js", "application/javascript; charset=utf-8", "no-cache"),
     "/static/styles.css": ("styles.css", "text/css; charset=utf-8", "no-cache"),
+    "/static/atlas-component.css": ("atlas-component.css", "text/css; charset=utf-8", "no-cache"),
     "/static/i18n.js": ("i18n.js", "application/javascript; charset=utf-8", "no-cache"),
     "/static/audio-protocols.js": ("audio-protocols.js", "application/javascript; charset=utf-8", "no-cache"),
+    "/static/atlas-data.js": ("atlas-data.js", "application/javascript; charset=utf-8", "no-cache"),
+    "/static/atlas-lab-labels.js": ("atlas-lab-labels.js", "application/javascript; charset=utf-8", "no-cache"),
+    "/static/atlas-plates.js": ("atlas-plates.js", "application/javascript; charset=utf-8", "no-cache"),
+    "/static/atlas-copy.js": ("atlas-copy.js", "application/javascript; charset=utf-8", "no-cache"),
+    "/static/atlas-component.js": ("atlas-component.js", "application/javascript; charset=utf-8", "no-cache"),
+    "/static/atlas-body.png": ("atlas-body.png", "image/png", "public, max-age=86400"),
+    "/static/atlas-body-female.png": ("atlas-body-female.png", "image/png", "public, max-age=86400"),
+    "/static/atlas-brain.png": ("atlas-brain.png", "image/png", "public, max-age=86400"),
     "/static/app.js": ("app.js", "application/javascript; charset=utf-8", "no-cache"),
     "/static/living-sphere.js": ("living-sphere.js", "application/javascript; charset=utf-8", "no-cache"),
     "/static/icon.svg": ("icon.svg", "image/svg+xml; charset=utf-8", "public, max-age=86400"),
@@ -683,6 +701,18 @@ class YamirHubApp:
             return False, 403, "csrf_or_content_type_rejected"
         return True, 200, "ok"
 
+    def _authorize_compute_route(self, verb: str, norm_hdrs: Mapping[str, str]) -> tuple[bool, int, str]:
+        """Fail-closed Bearer-only authentication for compute queue endpoints."""
+        if not self.api_token:
+            return False, 401, "compute_api_token_required"
+        if not is_bearer_token_valid(norm_hdrs, self.api_token):
+            return False, 401, "invalid_bearer_token"
+        if verb == "POST":
+            mime = norm_hdrs.get("content-type", "").split(";", 1)[0].strip().lower()
+            if mime != "application/json":
+                return False, 403, "csrf_or_content_type_rejected"
+        return True, 200, "ok"
+
     def _proxy_mac_sensorlab(self, verb: str, subpath: str, body: bytes = b"") -> tuple[int, dict[str, Any]]:
         allow = _MAC_PROXY_GET_ALLOWLIST if verb == "GET" else _MAC_PROXY_POST_ALLOWLIST
         if subpath not in allow:
@@ -782,7 +812,7 @@ class YamirHubApp:
         conflict_excs, bridge_excs = companion_exc_types()
 
         eff_locale = "ru"
-        if verb in ("GET", "POST") and route.startswith("/api/v1/"):
+        if verb in ("GET", "POST") and route.startswith("/api/v1/") and not route.startswith("/api/v1/compute/jobs/"):
             raw_langs = parse_qs(parsed.query, keep_blank_values=True).get("lang")
             if raw_langs is not None and (len(raw_langs) != 1 or not raw_langs[0].strip()):
                 return _json(400, {"ok": False, "error": "Invalid or duplicate 'lang' query parameter"})
@@ -2196,6 +2226,154 @@ class YamirHubApp:
                 self.refresh_bus.notify()
             return _json(200, localize_api_payload(result, eff_locale) if isinstance(result, dict) else result)
 
+        if verb == "GET" and route == "/api/v1/compute/jobs/stats":
+            ok_auth, auth_code, auth_err = self._authorize_compute_route("GET", norm_hdrs)
+            if not ok_auth:
+                return _json(auth_code, {"ok": False, "error": auth_err})
+            try:
+                stats = get_queue_stats_ro(self.live_db_path)
+                return _json(200, {"ok": True, "available": True, **stats})
+            except sqlite3.OperationalError as exc:
+                msg = str(exc).lower()
+                if "no such table" in msg or "unable to open database file" in msg:
+                    return _json(
+                        200,
+                        {
+                            "ok": True,
+                            "available": False,
+                            "queued": 0,
+                            "leased": 0,
+                            "succeeded": 0,
+                            "failed_retryable": 0,
+                            "dead_letter": 0,
+                            "cancelled_input_deleted": 0,
+                            "total_jobs": 0,
+                            "not_a_diagnosis": True,
+                        },
+                    )
+                return _json(500, {"ok": False, "error": "internal_error"})
+            except (ValidationError, sqlite3.Error, OSError):
+                return _json(500, {"ok": False, "error": "internal_error"})
+
+        if verb == "POST" and route in (
+            "/api/v1/compute/jobs/enqueue",
+            "/api/v1/compute/jobs/lease",
+            "/api/v1/compute/jobs/heartbeat",
+            "/api/v1/compute/jobs/complete",
+            "/api/v1/compute/jobs/fail",
+        ):
+            ok_auth, auth_code, auth_err = self._authorize_compute_route("POST", norm_hdrs)
+            if not ok_auth:
+                return _json(auth_code, {"ok": False, "error": auth_err})
+            max_body = (
+                MAX_RADAR_TRANSLATIONS_BODY_BYTES
+                if route == "/api/v1/compute/jobs/complete"
+                else MAX_POST_BODY_BYTES
+            )
+            if len(body) > max_body:
+                return _json(413, {"ok": False, "error": "payload_too_large"})
+            try:
+                decoded = json.loads(body.decode("utf-8"), parse_constant=_reject_nonfinite_json)
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                return _json(400, {"ok": False, "error": "invalid_json"})
+            if not isinstance(decoded, Mapping):
+                return _json(400, {"ok": False, "error": "payload_must_be_object"})
+            try:
+                if route == "/api/v1/compute/jobs/enqueue":
+                    enq_kw: dict[str, Any] = {
+                        "job_kind": decoded.get("job_kind"),
+                        "input_ref_table": decoded.get("input_ref_table"),
+                        "input_ref_id": decoded.get("input_ref_id"),
+                        "input_sha256": decoded.get("input_sha256"),
+                        "model_id": decoded.get("model_id"),
+                        "model_version": decoded.get("model_version"),
+                    }
+                    if "schema_version" in decoded and decoded["schema_version"] is not None:
+                        enq_kw["schema_version"] = decoded["schema_version"]
+                    if "priority" in decoded and decoded["priority"] is not None:
+                        enq_kw["priority"] = decoded["priority"]
+                    if "max_attempts" in decoded and decoded["max_attempts"] is not None:
+                        enq_kw["max_attempts"] = decoded["max_attempts"]
+                    init_compute_queue_schema(self.live_db_path)
+                    res = enqueue_compute_job(self.live_db_path, **enq_kw)
+                    if res.get("created"):
+                        self.refresh_bus.notify()
+                    return _json(200, {"ok": True, **res})
+                if route == "/api/v1/compute/jobs/lease":
+                    raw_kinds = decoded.get("job_kinds")
+                    if raw_kinds is not None:
+                        if not isinstance(raw_kinds, list) or not all(isinstance(k, str) for k in raw_kinds):
+                            raise ValidationError("job_kinds must be a list of strings or null")
+                    lease_kw: dict[str, Any] = {
+                        "lease_owner": decoded.get("lease_owner"),
+                        "job_kinds": raw_kinds,
+                    }
+                    if "lease_ttl_sec" in decoded and decoded["lease_ttl_sec"] is not None:
+                        lease_kw["lease_ttl_sec"] = decoded["lease_ttl_sec"]
+                    init_compute_queue_schema(self.live_db_path)
+                    job = lease_next_job(self.live_db_path, **lease_kw)
+                    if job is not None:
+                        self.refresh_bus.notify()
+                    return _json(200, {"ok": True, "job": job, "not_a_diagnosis": True})
+                raw_job_id = decoded.get("job_id")
+                if not isinstance(raw_job_id, str) or not raw_job_id.strip() or len(raw_job_id.strip()) > 128:
+                    raise ValidationError("job_id must be a non-empty string <= 128 chars")
+                clean_job_id = raw_job_id.strip()
+                raw_owner = decoded.get("lease_owner")
+                if not isinstance(raw_owner, str) or not raw_owner.strip() or len(raw_owner.strip()) > 64:
+                    raise ValidationError("lease_owner must be a non-empty string <= 64 chars")
+                clean_owner = raw_owner.strip()
+                if route == "/api/v1/compute/jobs/heartbeat":
+                    hb_kw: dict[str, Any] = {
+                        "job_id": clean_job_id,
+                        "lease_owner": clean_owner,
+                        "lease_epoch": decoded.get("lease_epoch"),
+                    }
+                    if "extend_sec" in decoded and decoded["extend_sec"] is not None:
+                        hb_kw["extend_sec"] = decoded["extend_sec"]
+                    init_compute_queue_schema(self.live_db_path)
+                    res = heartbeat_job(self.live_db_path, **hb_kw)
+                    return _json(200 if res.get("accepted") else 409, {"ok": bool(res.get("accepted")), **res})
+                if route == "/api/v1/compute/jobs/complete":
+                    res_payload = decoded.get("result_payload")
+                    if not isinstance(res_payload, Mapping):
+                        raise ValidationError("result_payload must be a JSON object")
+                    prov_payload = decoded.get("provenance", {})
+                    if prov_payload is None:
+                        prov_payload = {}
+                    if not isinstance(prov_payload, Mapping):
+                        raise ValidationError("provenance must be a JSON object")
+                    init_compute_queue_schema(self.live_db_path)
+                    res = complete_job(
+                        self.live_db_path,
+                        job_id=clean_job_id,
+                        lease_owner=clean_owner,
+                        lease_epoch=decoded.get("lease_epoch"),
+                        result_payload=res_payload,
+                        provenance=prov_payload,
+                    )
+                    if res.get("accepted") or res.get("status") == "cancelled_input_deleted":
+                        self.refresh_bus.notify()
+                    return _json(200 if res.get("accepted") else 409, {"ok": bool(res.get("accepted")), **res})
+                # /api/v1/compute/jobs/fail
+                fail_kw: dict[str, Any] = {
+                    "job_id": clean_job_id,
+                    "lease_owner": clean_owner,
+                    "lease_epoch": decoded.get("lease_epoch"),
+                    "error_code": decoded.get("error_code") or "worker_error",
+                }
+                if "retry_delay_sec" in decoded and decoded["retry_delay_sec"] is not None:
+                    fail_kw["retry_delay_sec"] = decoded["retry_delay_sec"]
+                init_compute_queue_schema(self.live_db_path)
+                res = fail_job(self.live_db_path, **fail_kw)
+                if res.get("accepted"):
+                    self.refresh_bus.notify()
+                return _json(200 if res.get("accepted") else 409, {"ok": bool(res.get("accepted")), **res})
+            except ValidationError as exc:
+                return _json(400, {"ok": False, "error": str(exc)})
+            except (sqlite3.Error, OSError):
+                return _json(500, {"ok": False, "error": "internal_error"})
+
         return _json(404, {"ok": False, "error": "not_found"})
 
 
@@ -2436,6 +2614,9 @@ def create_hub_server(
                 elif route_path == "/api/v1/lab/radar/translations":
                     max_body = MAX_RADAR_TRANSLATIONS_BODY_BYTES
                     self.connection.settimeout(60.0)
+                elif route_path == "/api/v1/compute/jobs/complete":
+                    max_body = MAX_RADAR_TRANSLATIONS_BODY_BYTES
+                    self.connection.settimeout(30.0)
                 else:
                     max_body = MAX_POST_BODY_BYTES
                 te_vals = self.headers.get_all("Transfer-Encoding") or []
@@ -2535,7 +2716,7 @@ def create_hub_server(
 
 def init_yamir_hub_tables(live_db_path: Path | str) -> Path:
     """Ensure full YAMIR Hub SQLite schema and transparently upgrade standalone `yamir-core` demo tables."""
-    from memory_plane import yamir_activity, yamir_body, yamir_calendar, yamir_cognitive, yamir_day_plan, yamir_day_synthesis, yamir_environment, yamir_hub_api, yamir_ingest, yamir_lab_engine, yamir_muse_debrief, yamir_research, yamir_science_radar
+    from memory_plane import yamir_activity, yamir_body, yamir_calendar, yamir_cognitive, yamir_compute_queue, yamir_day_plan, yamir_day_synthesis, yamir_environment, yamir_hub_api, yamir_ingest, yamir_lab_engine, yamir_muse_debrief, yamir_research, yamir_science_radar
     raw_p = Path(str(live_db_path)).expanduser()
     if raw_p.is_symlink():
         raise ValidationError("Refusing symlink live_db_path")
@@ -2565,7 +2746,7 @@ def init_yamir_hub_tables(live_db_path: Path | str) -> Path:
         if "recorded_at" not in (bl_c := cols("body_lab_observations")) and bl_c:
             core_labs = conn.execute("SELECT marker_key, collected_date, value, unit, lab_ref_low, lab_ref_high FROM body_lab_observations").fetchall()
             conn.execute("DROP TABLE body_lab_observations")
-        for fn in (yamir_ingest._ensure_live_ingest_schema, yamir_body._ensure_body_schema, yamir_research._ensure_research_schema, yamir_science_radar._ensure_radar_schema, yamir_environment._ensure_environment_schema, yamir_calendar.ensure_calendar_events_schema, yamir_activity.ensure_activity_and_prefs_schema, yamir_cognitive._ensure_warmup_schema, yamir_day_plan.ensure_day_plan_schema, yamir_day_synthesis.ensure_day_synthesis_schema, yamir_hub_api._ensure_observations_schema, yamir_lab_engine._ensure_lab_hub_schema, yamir_muse_debrief._ensure_deep_analyses_schema):
+        for fn in (yamir_ingest._ensure_live_ingest_schema, yamir_body._ensure_body_schema, yamir_research._ensure_research_schema, yamir_science_radar._ensure_radar_schema, yamir_environment._ensure_environment_schema, yamir_calendar.ensure_calendar_events_schema, yamir_activity.ensure_activity_and_prefs_schema, yamir_cognitive._ensure_warmup_schema, yamir_compute_queue.init_compute_queue_schema, yamir_day_plan.ensure_day_plan_schema, yamir_day_synthesis.ensure_day_synthesis_schema, yamir_hub_api._ensure_observations_schema, yamir_lab_engine._ensure_lab_hub_schema, yamir_muse_debrief._ensure_deep_analyses_schema):
             fn(conn)
         for ext_id, sdb, top, tit, pd, bkt, gr, lim in core_radars:
             conn.execute("INSERT OR REPLACE INTO science_radar_items (external_id, source_db, topic, title, published_date, bucket, design_label, evidence_level, limitations, first_seen_at, last_seen_at, translation_status) VALUES (?, ?, ?, ?, ?, ?, 'randomized_controlled_trial', ?, ?, ?, ?, 'original_en')", (ext_id, sdb, top, tit, pd, bkt, gr, lim, f"{pd}T09:00:00Z", f"{pd}T09:00:00Z"))

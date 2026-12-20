@@ -11,6 +11,9 @@ _ALLOWED_PDFTOTEXT_BINS = ("/usr/bin/pdftotext", "/opt/homebrew/bin/pdftotext", 
 _TRUSTED_BIN_PREFIXES = ("/usr/bin/", "/opt/homebrew/Cellar/poppler/", "/usr/local/Cellar/poppler/", "/opt/homebrew/bin/", "/usr/local/bin/")
 MAX_BBOX_XML_BYTES = 8 * 1024 * 1024
 _XHTML_NS = "http://www.w3.org/1999/xhtml"
+_POPPLER_DOCTYPE_RE = re.compile(
+    r'^\s*<!DOCTYPE\s+html\s+PUBLIC\s+"-//W3C//DTD XHTML 1\.0 Transitional//EN"\s+"http://www\.w3\.org/TR/xhtml1/DTD/xhtml1-transitional\.dtd">\s*'
+)
 _UNSAFE_XML_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.I)
 _ISO_DATE_RE = re.compile(r"\b(20\d{2}|19\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b")
 _RU_DATE_RE = re.compile(r"\b(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])\.(20\d{2}|19\d{2})\b")
@@ -99,7 +102,7 @@ def extract_pdf_words_bbox(
     if not (bin_path := _resolve_allowed_bin(pdftotext_bin)): return []
     try:
         if not (raw := _run_pdftotext_bounded(bin_path, p, float(timeout_sec), max_output_bytes)): return []
-        xml_text = raw.decode("utf-8")
+        xml_text = _POPPLER_DOCTYPE_RE.sub("", raw.decode("utf-8"), count=1)
         if _UNSAFE_XML_RE.search(xml_text): return []
         root = ET.fromstring(xml_text)
     except (OSError, subprocess.SubprocessError, TimeoutError, UnicodeDecodeError, ET.ParseError):
@@ -139,7 +142,8 @@ def _cluster_rows(words: Sequence[dict[str, Any]], y_tol: float = 5.0) -> list[d
 def _build_columns(row_words: Sequence[dict[str, Any]], max_x: float) -> dict[str, tuple[float, float]] | None:
     cells: list[dict[str, Any]] = []
     for w in row_words:
-        if cells and (w["x0"] - cells[-1]["x1"]) <= 18.0 and not _extract_dates(w["text"]) and not _extract_dates(cells[-1]["text"]):
+        w_is_role = any(re.search(pat, w["text"].lower().replace("ё", "е")) for _, pat in _HEADER_ROLE_RES)
+        if cells and (w["x0"] - cells[-1]["x1"]) <= 12.0 and not w_is_role and not _extract_dates(w["text"]) and not _extract_dates(cells[-1]["text"]):
             c = cells[-1]; c["text"] += f" {w['text']}"; c["x1"] = max(c["x1"], w["x1"]); c["cx"] = (c["x0"] + c["x1"]) * 0.5
         else:
             cells.append({"text": w["text"], "x0": w["x0"], "x1": w["x1"], "cx": (w["x0"] + w["x1"]) * 0.5})

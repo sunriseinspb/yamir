@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 import sqlite3
 from statistics import median
+import sys
 import threading
 from typing import Any, Mapping
 
@@ -54,6 +55,7 @@ from .yamir_day_synthesis import (
 from .yamir_environment import (
     evaluate_environment_context,
     load_home_presence_timeline_ro,
+    load_synoptic_pressure_episodes_ro,
     validate_civil_date_str,
 )
 from .yamir_i18n import localize_api_payload, resolve_yamir_locale
@@ -918,23 +920,137 @@ def compute_day_sphere_spectrum(
     }
 
 
+_INTAKE_SLOT_ORDER: dict[str, int] = {
+    "morning": 10,
+    "breakfast": 15,
+    "daytime": 20,
+    "lunch": 20,
+    "midday": 20,
+    "with_food": 20,
+    "dinner": 30,
+    "evening": 35,
+    "bedtime": 40,
+    "before_sleep": 40,
+    "night": 40,
+    "other": 50,
+    "prn": 60,
+}
+
+_INTAKE_SCHEDULE_WORDS: frozenset[str] = frozenset({
+    "morning", "breakfast", "daytime", "lunch", "midday", "with_food",
+    "dinner", "evening", "bedtime", "before_sleep", "night", "other", "prn",
+    "утром", "днём", "днем", "с едой", "в обед", "вечером", "по ситуации", "по плану",
+})
+
+
+def _daily_intake_sort_key(item: Mapping[str, Any]) -> tuple[int, int, str, str]:
+    sched = str(item.get("schedule") or item.get("slot") or "other").strip().lower()
+    slot_rank = _INTAKE_SLOT_ORDER.get(sched, 50)
+    name_low = str(item.get("name") or item.get("title") or "").strip().lower()
+    timing_dose = " ".join(
+        str(item.get(k) or "").strip().lower()
+        for k in ("dose_text", "timing_rule")
+    )
+    sub_order = 0
+    if slot_rank in (30, 35):
+        is_psyllium = bool(re.search(r"псил+иум|psyllium", name_low))
+        if not is_psyllium and re.search(
+            r"после\s+псил+иум|перед\s+сном|до\s+сна|before\s+sleep|bedtime",
+            timing_dose,
+        ):
+            sub_order = 3
+        elif is_psyllium or re.search(r"с\s+ужином|до\s+ужина|at\s+dinner|with\s+dinner", timing_dose):
+            sub_order = 1
+        else:
+            sub_order = 2
+    return (slot_rank, sub_order, name_low, str(item.get("item_id") or ""))
+
+
+def _daily_intake_card_fields(item: dict[str, Any]) -> None:
+    """Compute concise card_slot_ru and short_hint for the 1-tap Today list without altering full rules."""
+    sched = str(item.get("schedule") or item.get("slot") or "").strip().lower()
+    dose_raw = str(item.get("dose_text") or "").strip()
+    rule_raw = str(item.get("timing_rule") or "").strip()
+
+    card_slot_ru: str | None = None
+    if sched == "with_food" and re.search(r"\bобед\w*", rule_raw, re.I):
+        card_slot_ru = "В обед"
+
+    dose_head = re.split(r"\s*=\s*|\s*\(", dose_raw, maxsplit=1)[0].strip(" ;,")
+    m_count = re.match(
+        r"^(\d+(?:[.,–-]\d+)?\s*(?:капс\.?|таб\.?|табл\.?|порц(?:ия|ии|ий)?|ч\.?\s*л\.?|ст\.?\s*л\.?|шт\.?|кап(?:ел[ья]|ли)?|саше))",
+        dose_head,
+        re.I,
+    )
+    count_prefix = m_count.group(1).strip() if m_count else ""
+
+    redundant_cues = _INTAKE_SCHEDULE_WORDS - ({"с едой"} if card_slot_ru == "В обед" else set())
+    rule_cue = ""
+    if rule_raw and rule_raw.lower() not in _INTAKE_SCHEDULE_WORDS:
+        head = re.split(r"\s*\(|\s*;", rule_raw, maxsplit=1)[0].strip(" ,.")
+        head = re.sub(
+            r"^(?:утром|вечером|дн[её]м|в\s+обед)\s+",
+            "",
+            head,
+            flags=re.I,
+        ).strip(" ,.-—·")
+        if count_prefix:
+            head = re.sub(
+                r"^\d+(?:[.,–-]\d+)?\s*(?:капс\.?|таб\.?|табл\.?|порц(?:ия|ии|ий)?|ч\.?\s*л\.?|ст\.?\s*л\.?|шт\.?)\s*",
+                "",
+                head,
+                flags=re.I,
+            ).strip(" ,.-—·")
+        head = re.sub(r"^строго\s+", "", head, flags=re.I).strip()
+        if head and head.lower() not in redundant_cues:
+            if re.match(r"^(?:После|Через|Дома|С|Во|За|Перед|Во время)\b", head):
+                head = head[0].lower() + head[1:]
+            rule_cue = head
+
+    if count_prefix and rule_cue:
+        short_hint = f"{count_prefix} {rule_cue}"
+    elif rule_cue:
+        short_hint = rule_cue
+    elif dose_head and dose_head.lower() not in _INTAKE_SCHEDULE_WORDS:
+        short_hint = dose_head
+    else:
+        short_hint = ""
+
+    if card_slot_ru:
+        item["card_slot_ru"] = card_slot_ru
+    if short_hint:
+        item["short_hint"] = short_hint
+
+
 def _daily_intake_labels(items: list[dict[str, Any]]) -> None:
-    """Short labels only for unambiguous supplements. Keep the original name and rule."""
-    names = (
+    """Sort chronologically and compute concise labels/hints for Today intakes. Keep original name and full rules."""
+    items.sort(key=_daily_intake_sort_key)
+    single_names = (
         (r"псил+иум|psyllium|шелух[ауы]\s+(?:семян\s+)?подорожника", "Псиллиум"),
         (r"(?<!\w)[dд]\s*[-–]?\s*3(?!\d)|холекальциферол|cholecalciferol", "Витамин D3"),
         (r"омега[\s–-]*3(?!\d)|omega[\s–-]*3(?!\d)", "Омега-3"),
         (r"магни[йя]|magnesium", "Магний"),
+        (r"цинк|zinc", "Цинк"),
+        (r"(?<!\w)[bв]\s*12(?!\d)|кобаламин|cobalamin", "Витамин B12"),
+        (r"креатин|creatine", "Креатин"),
+        (r"желез[оа]|iron|феррум", "Железо"),
     )
     labels = []
     for item in items:
         raw = str(item.get("name") or "").strip()
-        candidates = [label for pattern, label in names if re.search(pattern, raw, re.I)]
-        if (item.get("kind") == "supplement" and len(candidates) == 1
-                and not re.search(r"\+|[kк]\s*2|мультивит|multi[- ]?vit|[bв]\s*6|цинк|zinc", raw, re.I)):
-            labels.append(candidates[0])
-        else:
+        if item.get("kind") != "supplement" or re.search(r"мультивит|multi[- ]?vit", raw, re.I):
             labels.append(raw)
+        elif re.search(r"магни[йя]|magnesium", raw, re.I) and re.search(r"[bв]\s*6|p[- ]?5[- ]?p|пиридокс", raw, re.I):
+            labels.append("Магний + B6")
+        elif re.search(r"(?<!\w)[dд]\s*[-–]?\s*3(?!\d)|холекальциферол|cholecalciferol", raw, re.I) and re.search(r"(?<!\w)[kк]\s*2(?!\d)|менахинон", raw, re.I):
+            labels.append("Витамин D3 + K2")
+        else:
+            candidates = [label for pattern, label in single_names if re.search(pattern, raw, re.I)]
+            if len(candidates) == 1 and not re.search(r"\+|[kк]\s*2|[bв]\s*6", raw, re.I):
+                labels.append(candidates[0])
+            else:
+                labels.append(raw)
+        _daily_intake_card_fields(item)
     for item, label in zip(items, labels):
         item["short_name"] = label if labels.count(label) == 1 else item["name"]
 
@@ -2077,6 +2193,56 @@ def get_today_payload(
         ),
     ]
 
+    try:
+        core_bio = _import_yamir_core_biophysics()
+        if core_bio is None:
+            raise ImportError("yamir_core.biophysics unavailable")
+        sim_s, sim_c, comp_caff = core_bio
+        src_dates = list(sleep_35d.get("dates") or [])[-7:]
+        src_vals = list(sleep_35d.get("values") or [])[-7:]
+        if not any(v is not None for v in src_vals):
+            r_sl = recent_14d_series.get("sleep") or {}
+            src_dates = list(recent_14d_series.get("dates") or [])[-7:]
+            src_vals = list(r_sl.get("values") or [])[-7:]
+        sleep_eps = []
+        for d_iso, raw_v in zip(src_dates, src_vals):
+            if isinstance(raw_v, (int, float)) and not isinstance(raw_v, bool) and math.isfinite(float(raw_v)) and float(raw_v) > 0.0:
+                sh = max(1.0, min(14.0, float(raw_v)))
+                sleep_eps.append({"date": d_iso, "sleep_start_hour": round((7.0 - sh) % 24.0, 3), "sleep_end_hour": 7.0, "status": "observed"})
+            else:
+                sleep_eps.append({"date": d_iso, "sleep_start_hour": None, "sleep_end_hour": None, "status": "missing"})
+        corridor_h = (6.0, 8.5)
+        sl_card = next((c for c in metric_cards if c.get("key") == "sleep"), None)
+        corr = (sl_card or {}).get("corridor") or {}
+        p10, p90 = _safe_float(corr.get("p10")), _safe_float(corr.get("p90"))
+        if p10 is not None and p90 is not None and p10 > 0.0 and p90 > 0.0:
+            c_lo = max(3.0, min(12.0, p10 / 60.0 if p10 > 18.0 else p10))
+            c_hi = max(c_lo, max(3.0, min(12.0, p90 / 60.0 if p90 > 18.0 else p90)))
+            corridor_h = (c_lo, c_hi)
+        sp = sim_s(sleep_eps, corridor_sleep_hours=corridor_h)
+        circ_bio = None
+        if isinstance(solar_today, Mapping) and solar_today:
+            try:
+                circ_bio = sim_c(solar_days=[solar_today] * 3)
+            except Exception:
+                circ_bio = None
+        cutoff_local = comp_caff([], eval_hours=(9.0, 14.0, 23.0)).get("recommended_cutoff_local")
+        biophysics_payload: dict[str, Any] = {
+            "available": True,
+            "sleep_pressure": sp,
+            "circadian": circ_bio,
+            "caffeine_cutoff_local": cutoff_local,
+            "sleep_end_hour_assumed": 7.0,
+            "evidence_level": "C2",
+            "not_a_diagnosis": True,
+        }
+    except Exception:
+        biophysics_payload = {"available": False, "not_a_diagnosis": True}
+    try:
+        synoptic_payload = load_synoptic_pressure_episodes_ro(live_db_path, days=14, end_date=ref_date)
+    except Exception:
+        synoptic_payload = {"available": False, "episode_count": 0, "episodes": [], "not_a_diagnosis": True}
+
     return localize_api_payload({
         "ok": True,
         "contract_id": HUB_CONTRACT_ID,
@@ -2138,6 +2304,8 @@ def get_today_payload(
             "suggested_scenes": env_ctx["suggested_scenes"],
         },
         "circadian": circadian,
+        "biophysics": biophysics_payload,
+        "synoptic_episodes": synoptic_payload,
         "intakes_today": intakes_today,
         "reconciliation_summary": recon_summary,
         "life_context": {"available": False},
@@ -3348,6 +3516,20 @@ def get_lab_preview_payload(
     )
 
 
+def _import_yamir_core_biophysics() -> tuple[Any, Any, Any] | None:
+    try:
+        from yamir_core.biophysics import compute_caffeine_pk, simulate_borbely_sleep_pressure, simulate_fjk99_circadian
+    except ImportError:
+        core_pkg = Path(__file__).resolve().parent.parent / "packages" / "yamir-core"
+        if core_pkg.is_dir() and str(core_pkg) not in sys.path:
+            sys.path.insert(0, str(core_pkg))
+        try:
+            from yamir_core.biophysics import compute_caffeine_pk, simulate_borbely_sleep_pressure, simulate_fjk99_circadian
+        except ImportError:
+            return None
+    return simulate_borbely_sleep_pressure, simulate_fjk99_circadian, compute_caffeine_pk
+
+
 def get_me_payload(
     *,
     live_db_path: Path | str,
@@ -3362,8 +3544,32 @@ def get_me_payload(
         target_date=target_date,
         tz_offset_minutes=tz_offset_minutes,
     )
+    cq_payload: dict[str, Any] = {
+        "available": False,
+        "total_jobs": 0,
+        "queued": 0,
+        "succeeded": 0,
+        "cancelled_input_deleted": 0,
+        "not_a_diagnosis": True,
+    }
+    ro_cq = None
+    try:
+        ro_cq = _open_ro_db(live_db_path)
+        has_cq = ro_cq is not None and _table_exists(ro_cq, "yamir_compute_jobs")
+    except (sqlite3.Error, OSError, ValidationError):
+        has_cq = False
+    finally:
+        if ro_cq is not None:
+            ro_cq.close()
+    if has_cq:
+        try:
+            from .yamir_compute_queue import get_queue_stats_ro
+            cq_payload = {"available": True, **get_queue_stats_ro(live_db_path)}
+        except (sqlite3.Error, OSError, ValidationError, ImportError):
+            pass
     return localize_api_payload({
         "contract_id": HUB_CONTRACT_ID,
+        "compute_queue": cq_payload,
         **payload,
     }, eff_locale)
 

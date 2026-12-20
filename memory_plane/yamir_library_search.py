@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import sys
 from typing import Any, Mapping, Sequence
 
 from .muse_tracker import _ensure_private_dir
@@ -750,6 +751,43 @@ def _query_fts_connection(
     return [t[3] for t in ranked[:limit]], counts
 
 
+def _import_pico_router() -> Any | None:
+    try:
+        from yamir_core.pico_search import route_epistemic_query
+    except ImportError:
+        core_pkg = Path(__file__).resolve().parent.parent / "packages" / "yamir-core"
+        if core_pkg.is_dir() and str(core_pkg) not in sys.path:
+            sys.path.insert(0, str(core_pkg))
+        try:
+            from yamir_core.pico_search import route_epistemic_query
+        except ImportError:
+            return None
+    return route_epistemic_query
+
+
+def _epistemic_meta(clean_query: str, hits: Sequence[Any]) -> dict[str, Any]:
+    er: dict[str, Any] | None = None
+    router = _import_pico_router()
+    if router is not None:
+        try:
+            res = router(clean_query)
+            if isinstance(res, dict):
+                er = res
+        except Exception:
+            er = None
+    abstain = bool(
+        (not hits)
+        or (
+            isinstance(er, dict)
+            and (
+                er.get("route") in ("environment_forecast", "personal_measurement")
+                or er.get("personal_data_status") == "passport_blocked"
+            )
+        )
+    )
+    return {"epistemic_route": er, "abstain_recommended": abstain}
+
+
 def search_unified_science_contour(
     query: str,
     *,
@@ -801,6 +839,7 @@ def search_unified_science_contour(
                 "answer_verified": False,
                 "not_a_diagnosis": True,
                 "disclaimer": EXTERNAL_EVIDENCE_DISCLAIMER,
+                **_epistemic_meta(clean_query, ()),
             }
         conn = sqlite3.connect(f"{resolved_idx.as_uri()}?mode=ro", uri=True, timeout=3.0)
         conn.row_factory = sqlite3.Row
@@ -821,6 +860,7 @@ def search_unified_science_contour(
                     "answer_verified": False,
                     "not_a_diagnosis": True,
                     "disclaimer": EXTERNAL_EVIDENCE_DISCLAIMER,
+                    **_epistemic_meta(clean_query, ()),
                 }
             hits, counts = _query_fts_connection(conn, spec, allowed_kinds=allowed_kinds, limit=limit)
         finally:
@@ -850,4 +890,5 @@ def search_unified_science_contour(
         "answer_verified": False,
         "not_a_diagnosis": True,
         "disclaimer": EXTERNAL_EVIDENCE_DISCLAIMER,
+        **_epistemic_meta(clean_query, hits),
     }

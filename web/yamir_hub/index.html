@@ -11,7 +11,8 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
   <link rel="apple-touch-icon" href="/static/icon.svg">
-  <link rel="stylesheet" href="/static/styles.css?v=35">
+  <link rel="stylesheet" href="/static/styles.css?v=39">
+  <link rel="stylesheet" href="/static/atlas-component.css?v=39">
 </head>
 <body>
   <header class="topbar">
@@ -338,6 +339,7 @@
           <div id="meLayerSegment" class="segment" role="group" aria-label="Слой профиля">
             <button type="button" data-me-layer="overview" aria-pressed="true">Обзор</button>
             <button type="button" data-me-layer="health" aria-pressed="false">Здоровье</button>
+            <button type="button" data-me-layer="atlas" aria-pressed="false">Атлас</button>
             <button type="button" data-me-layer="system" aria-pressed="false">Источники и обмен</button>
             <button type="button" data-me-layer="settings" aria-pressed="false">Настройки</button>
           </div>
@@ -349,6 +351,7 @@
         <div id="meFeedback" class="form-feedback is-hidden" aria-live="polite"></div>
         <div id="meHealthHost"></div>
         <div id="meSystemHost" class="is-hidden"></div>
+        <div id="meAtlasHost" class="is-hidden" data-user-text="1"></div>
       </section>
 
       <footer class="disclaimer-footer">
@@ -384,9 +387,14 @@
   <!-- Toast -->
   <div id="noticeToast" class="notice-toast" role="status" aria-live="polite"></div>
 
-  <script src="/static/living-sphere.js?v=35" defer></script>
-  <script src="/static/i18n.js?v=35" defer></script>
-  <script src="/static/audio-protocols.js?v=35" defer></script>
-  <script src="/static/app.js?v=35" defer></script>
+  <script src="/static/living-sphere.js?v=39" defer></script>
+  <script src="/static/i18n.js?v=39" defer></script>
+  <script src="/static/audio-protocols.js?v=39" defer></script>
+  <script src="/static/atlas-data.js?v=39" defer></script>
+  <script src="/static/atlas-lab-labels.js?v=39" defer></script>
+  <script src="/static/atlas-plates.js?v=39" defer></script>
+  <script src="/static/atlas-copy.js?v=39" defer></script>
+  <script src="/static/atlas-component.js?v=39" defer></script>
+  <script src="/static/app.js?v=39" defer></script>
 </body>
 </html>

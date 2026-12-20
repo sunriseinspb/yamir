@@ -153,10 +153,14 @@ with patch("http.server.ThreadingHTTPServer.server_bind", new=fake_bind), \\
                         finally:
                             conn.close()
                     self.assertEqual(get("/", "untrusted.invalid")[0], 403)
-                    for route in ("/", "/static/app.js", "/api/v1/health", "/api/v1/lab", "/api/v1/me"):
+                    for route in ("/", "/static/app.js", "/static/atlas-component.css", "/static/atlas-body.png",
+                                  "/static/atlas-body-female.png", "/static/atlas-brain.png",
+                                  "/api/v1/health", "/api/v1/lab", "/api/v1/me"):
                         self.assertEqual(get(route)[0], 200, route)
                     today = json.loads(get("/api/v1/today")[1])
                     self.assertFalse(today["neurolab_enabled"])
+                    self.assertIsInstance(today.get("biophysics"), dict)
+                    self.assertEqual(get("/api/v1/compute/jobs/stats")[0], 401)
                     self.assertEqual(get("/api/v1/sensorlab/mac/state")[0], 403)
                     self.assertEqual(today["locale"], args[-1])
                     if "--demo" in args:

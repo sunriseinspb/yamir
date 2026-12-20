@@ -38,7 +38,8 @@ web/*
 !web/yamir_hub/
 web/yamir_hub/*
 !web/yamir_hub/*.js
-!web/yamir_hub/styles.css
+!web/yamir_hub/*.css
+!web/yamir_hub/*.png
 !web/yamir_hub/index.html
 !web/yamir_hub/icon.svg
 !web/yamir_hub/manifest.webmanifest

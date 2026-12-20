@@ -20,6 +20,7 @@ import sqlite3
 from statistics import median
 from typing import Any, Mapping
 
+from .biophysics import compute_caffeine_pk, simulate_borbely_sleep_pressure, simulate_fjk99_circadian
 from .config import YamirConfig
 from .solar import build_adaptive_circadian_windows, compute_solar_day
 
@@ -489,9 +490,22 @@ def get_demo_today_snapshot(
     day_metrics: dict[str, dict[str, float]] = defaultdict(dict)
     env_rooms: dict[str, dict[str, float]] = defaultdict(dict)
     day_events: list[dict[str, Any]] = []
+    recent_sleep: dict[str, dict[str, float]] = defaultdict(dict)
     radar_count = 0
     if conn is not None:
         try:
+            for r in conn.execute(
+                """
+                SELECT date, value, source_id FROM health_daily_metrics
+                WHERE metric_name = 'sleep_duration_minutes' AND date >= ? AND date <= ?
+                  AND value IS NOT NULL AND value > 0
+                ORDER BY date ASC, available_at ASC, source_id ASC
+                """,
+                ((ref_d - timedelta(days=6)).isoformat(), ref_iso),
+            ).fetchall():
+                sv = float(r["value"])
+                if math.isfinite(sv) and sv > 0:
+                    recent_sleep[str(r["date"])][str(r["source_id"])] = sv
             for r in conn.execute(
                 """
                 SELECT metric_name, value, source_id
@@ -571,6 +585,28 @@ def get_demo_today_snapshot(
             }
         )
 
+    slp_base = baselines["sleep_duration_minutes"]
+    corridor_h = (max(3.0, min(12.0, slp_base["p10"] / 60.0)), max(3.0, min(12.0, slp_base["p90"] / 60.0))) if slp_base["status"] == "eligible" and slp_base["p10"] and slp_base["p90"] else (6.0, 8.5)
+    all_srcs = {s for sm in recent_sleep.values() for s in sm}
+    slp_src = slp_base["source_id"] or (min(all_srcs, key=lambda s: (_source_rank(s), s)) if all_srcs else None)
+    sleep_end_assumed = 7.0
+    sleep_eps: list[dict[str, Any]] = []
+    for off in range(6, -1, -1):
+        d_s = (ref_d - timedelta(days=off)).isoformat()
+        val_m = (recent_sleep.get(d_s) or {}).get(slp_src) if slp_src else None
+        if val_m is not None:
+            dur_h = min(14.0, max(1.0, val_m / 60.0))
+            sleep_eps.append({"date": d_s, "sleep_start_hour": round((sleep_end_assumed - dur_h) % 24.0, 3), "sleep_end_hour": sleep_end_assumed, "status": "observed"})
+        else:
+            sleep_eps.append({"date": d_s, "sleep_start_hour": None, "sleep_end_hour": None, "status": "missing"})
+    bio_summary = {
+        "sleep_pressure": simulate_borbely_sleep_pressure(sleep_eps, corridor_sleep_hours=corridor_h),
+        "circadian": simulate_fjk99_circadian(solar_days=[solar] * 3),
+        "caffeine_cutoff_local": compute_caffeine_pk([], eval_hours=(9.0, 14.0, 23.0))["recommended_cutoff_local"],
+        "sleep_end_hour_assumed": sleep_end_assumed,
+        "evidence_level": "C2",
+        "not_a_diagnosis": True,
+    }
     return {
         "ok": True,
         "contract_id": CORE_CONTRACT_ID,
@@ -578,6 +614,7 @@ def get_demo_today_snapshot(
         "not_a_diagnosis": True,
         "solar": solar,
         "circadian_windows": build_adaptive_circadian_windows(solar),
+        "biophysics": bio_summary,
         "metrics_cards": cards,
         "environment_rooms": dict(env_rooms),
         "day_events": day_events,

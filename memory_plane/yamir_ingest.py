@@ -2263,7 +2263,7 @@ _NEUROLAB_FLAG_RE = re.compile(r"[^a-z0-9_:-]+")
 _NEUROLAB_ALLOWED_STATUSES: frozenset[str] = frozenset(
     {"completed", "stopped", "disconnected", "recording", "interrupted_recovered"}
 )
-_ALLOWED_MUSE_PRESETS: frozenset[str] = frozenset({"p1041", "p1035", "p1021"})
+_ALLOWED_MUSE_PRESETS: frozenset[str] = frozenset({"p1041", "p1031", "p1033", "p1035", "p1021"})
 _ALLOWED_SLEEP_POSTURES: frozenset[str] = frozenset(
     {"supine", "left_side", "right_side", "prone", "upright", "unknown"}
 )

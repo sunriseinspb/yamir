@@ -13,6 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" href="./icon.svg">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./atlas-component.css">
 </head>
 <body>
 <aside class="demo-strip" data-user-text="1">
@@ -349,6 +350,7 @@
           <div id="meLayerSegment" class="segment" role="group" aria-label="Слой профиля">
             <button type="button" data-me-layer="overview" aria-pressed="true">Обзор</button>
             <button type="button" data-me-layer="health" aria-pressed="false">Здоровье</button>
+            <button type="button" data-me-layer="atlas" aria-pressed="false">Атлас</button>
             <button type="button" data-me-layer="system" aria-pressed="false">Источники и обмен</button>
             <button type="button" data-me-layer="settings" aria-pressed="false">Настройки</button>
           </div>
@@ -360,6 +362,7 @@
         <div id="meFeedback" class="form-feedback is-hidden" aria-live="polite"></div>
         <div id="meHealthHost"></div>
         <div id="meSystemHost" class="is-hidden"></div>
+        <div id="meAtlasHost" class="is-hidden" data-user-text="1"></div>
       </section>
 
       <footer class="disclaimer-footer">
@@ -399,6 +402,11 @@
   <script src="./snapshot.js" defer></script>
   <script src="./i18n.js" defer></script>
   
+  <script src="./atlas-data.js" defer></script>
+  <script src="./atlas-lab-labels.js" defer></script>
+  <script src="./atlas-plates.js" defer></script>
+  <script src="./atlas-copy.js" defer></script>
+  <script src="./atlas-component.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

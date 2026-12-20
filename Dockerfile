@@ -8,7 +8,7 @@ COPY memory_plane/*.py memory_plane/yamir_radar_curated_*.json ./memory_plane/
 COPY memory_plane/yamir_public_library/03_evidence/findings/*.md ./memory_plane/yamir_public_library/03_evidence/findings/
 COPY memory_plane/yamir_public_library/05_measurement/*.md ./memory_plane/yamir_public_library/05_measurement/
 COPY scripts/__init__.py scripts/yamir_hub_server.py ./scripts/
-COPY web/yamir_hub/*.js web/yamir_hub/styles.css web/yamir_hub/index.html web/yamir_hub/icon.svg web/yamir_hub/manifest.webmanifest ./web/yamir_hub/
+COPY web/yamir_hub/*.js web/yamir_hub/*.css web/yamir_hub/*.png web/yamir_hub/index.html web/yamir_hub/icon.svg web/yamir_hub/manifest.webmanifest ./web/yamir_hub/
 COPY yamir/__init__.py yamir/__main__.py ./yamir/
 USER 65532:65532
 EXPOSE 18792

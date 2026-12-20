@@ -4,13 +4,22 @@
  */
 "use strict";
 
-const CACHE_NAME = "yamir-hub-shell-v45";
+const CACHE_NAME = "yamir-hub-shell-v49";
 const STATIC_SHELL = [
   "/",
   "/manifest.webmanifest",
   "/static/styles.css",
+  "/static/atlas-component.css",
   "/static/i18n.js",
   "/static/audio-protocols.js",
+  "/static/atlas-data.js",
+  "/static/atlas-lab-labels.js",
+  "/static/atlas-plates.js",
+  "/static/atlas-copy.js",
+  "/static/atlas-component.js",
+  "/static/atlas-body.png",
+  "/static/atlas-body-female.png",
+  "/static/atlas-brain.png",
   "/static/app.js",
   "/static/living-sphere.js",
   "/static/icon.svg",

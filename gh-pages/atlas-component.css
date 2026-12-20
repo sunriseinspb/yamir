@@ -1,0 +1,1762 @@
+/* YAMIR Atlas v0.10 — Scoped Embeddable Component Stylesheet
+ * 100% scoped under .ym-atlas and .ym-atlas-dialog (zero global element overrides).
+ * Inherits YAMIR CSS tokens from :root / [data-ink] / [data-theme] across all 6 palettes.
+ * Strict CSP safe: zero inline styles, zero external URLs, zero legacy brass hexes.
+ */
+
+.ym-atlas,
+.ym-atlas-dialog {
+  --ym-paper: var(--paper, #edf5f1);
+  --ym-card: var(--card, #ffffff);
+  --ym-sub: var(--sub, #dfede6);
+  --ym-ink: var(--ink, #192637);
+  --ym-dim: var(--dim, #536174);
+  --ym-on: var(--on, #ffffff);
+  --ym-brand: var(--brand, #17644f);
+  --ym-accent: var(--accent, #3159a6);
+  --ym-focus: var(--brand, #17644f);
+  --ym-high: color-mix(in srgb, var(--ym-brand) 62%, #ffffff);
+  --ym-low: color-mix(in srgb, var(--ym-brand) 92%, #000000);
+  --ym-canvas: color-mix(in srgb, var(--ym-card) 62%, var(--ym-paper));
+  --ym-pin: color-mix(in srgb, var(--ym-ink) 56%, var(--ym-paper));
+  --ym-line: var(--line, color-mix(in srgb, var(--ym-ink) 12%, var(--ym-paper)));
+  --ym-stroke: var(--stroke, color-mix(in srgb, var(--ym-ink) 23%, var(--ym-paper)));
+  --ym-quiet: color-mix(in srgb, var(--ym-brand) 8%, var(--ym-card));
+  --ym-accent-wash: color-mix(in srgb, var(--ym-accent) 12%, var(--ym-card));
+  --ym-serif: var(--serif, "Iowan Old Style", "New York", Georgia, "Times New Roman", serif);
+  --ym-sans: var(--sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif);
+  --ym-soft: 0 2px 6px rgba(21, 46, 53, 0.08), 0 1px 2px rgba(21, 46, 53, 0.04);
+  --ym-gap: clamp(16px, 2vw, 32px);
+  color: var(--ym-ink);
+  font-family: var(--ym-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme="dark"] .ym-atlas,
+:root[data-ink="polar"] .ym-atlas,
+:root[data-ink="amethyst"] .ym-atlas,
+:root[data-ink="graphite"] .ym-atlas,
+:root[data-theme="dark"] .ym-atlas-dialog,
+:root[data-ink="polar"] .ym-atlas-dialog,
+:root[data-ink="amethyst"] .ym-atlas-dialog,
+:root[data-ink="graphite"] .ym-atlas-dialog,
+.ym-atlas[data-dark="true"],
+.ym-atlas-dialog[data-dark="true"] {
+  --ym-focus: color-mix(in srgb, var(--ym-brand) 86%, #ffffff);
+  --ym-high: color-mix(in srgb, var(--ym-brand) 95%, #ffffff);
+  --ym-low: color-mix(in srgb, var(--ym-brand) 58%, #0c1423);
+  --ym-canvas: color-mix(in srgb, var(--ym-card) 58%, var(--ym-paper));
+  --ym-pin: color-mix(in srgb, var(--ym-ink) 72%, var(--ym-paper));
+  --ym-soft: 0 3px 10px rgba(4, 11, 23, 0.3);
+}
+
+.ym-atlas *,
+.ym-atlas *::before,
+.ym-atlas *::after,
+.ym-atlas-dialog *,
+.ym-atlas-dialog *::before,
+.ym-atlas-dialog *::after {
+  box-sizing: border-box;
+}
+
+.ym-atlas [hidden],
+.ym-atlas-dialog [hidden] {
+  display: none !important;
+}
+
+.ym-atlas h2,
+.ym-atlas h3,
+.ym-atlas p,
+.ym-atlas-dialog h2,
+.ym-atlas-dialog h3,
+.ym-atlas-dialog p {
+  margin: 0;
+}
+
+.ym-atlas button,
+.ym-atlas input,
+.ym-atlas-dialog button,
+.ym-atlas-dialog input {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+.ym-atlas button,
+.ym-atlas summary,
+.ym-atlas-dialog button {
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ym-atlas button,
+.ym-atlas-dialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  line-height: 1.24;
+  font-weight: 500;
+  transition: background-color 0.15s, color 0.15s, box-shadow 0.15s, border-color 0.15s, transform 0.15s, opacity 0.15s;
+}
+
+.ym-atlas button:focus-visible,
+.ym-atlas summary:focus-visible,
+.ym-atlas-dialog button:focus-visible,
+.ym-atlas-dialog input:focus-visible {
+  outline: 3px solid var(--ym-focus);
+  outline-offset: 2px;
+}
+
+.ym-atlas button:active,
+.ym-atlas-dialog button:active {
+  transform: scale(0.975);
+}
+
+.ym-atlas svg,
+.ym-atlas-dialog svg {
+  display: block;
+}
+
+.ym-atlas .ym-ico,
+.ym-atlas-dialog .ym-ico {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.ym-atlas .ym-icon-slot,
+.ym-atlas-dialog .ym-icon-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.ym-atlas .ym-round,
+.ym-atlas-dialog .ym-round {
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--ym-line);
+  border-radius: 50%;
+  color: var(--ym-ink);
+  background: var(--ym-card);
+  flex: none;
+}
+
+/* ==================== SIGNAL FILTER STRIP ==================== */
+.ym-atlas .ym-filter-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+
+.ym-atlas .ym-filter-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ym-dim);
+  white-space: nowrap;
+  flex: none;
+}
+
+.ym-atlas .ym-filter-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 2px 2px 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ym-atlas .ym-filter-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.ym-atlas .ym-filter-pill {
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ym-line);
+  background: var(--ym-card);
+  color: var(--ym-ink);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ym-atlas .ym-filter-name {
+  font-size: 13px;
+  font-weight: 580;
+  line-height: 1.2;
+  color: var(--ym-ink);
+}
+
+.ym-atlas .ym-filter-cue {
+  font-size: 11px;
+  font-weight: 460;
+  line-height: 1.15;
+  color: var(--ym-dim);
+}
+
+.ym-atlas .ym-filter-pill[aria-pressed="true"] {
+  background: var(--ym-accent-wash);
+  border-color: var(--ym-accent);
+  color: var(--ym-ink);
+}
+
+.ym-atlas .ym-filter-pill[aria-pressed="true"] .ym-filter-name {
+  font-weight: 640;
+}
+
+.ym-atlas .ym-filter-pill[aria-pressed="true"] .ym-filter-cue {
+  color: var(--ym-accent);
+  font-weight: 540;
+}
+
+/* ==================== CONTEXTUAL BANNER ==================== */
+.ym-atlas .ym-context-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 16px;
+  padding: 12px 15px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--ym-accent) 32%, var(--ym-line));
+  background: var(--ym-accent-wash);
+}
+
+.ym-atlas .ym-context-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.ym-atlas .ym-context-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  font-size: 14px;
+  color: var(--ym-ink);
+}
+
+.ym-atlas .ym-context-kicker {
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ym-accent);
+}
+
+.ym-atlas .ym-context-title {
+  font-weight: 620;
+}
+
+.ym-atlas .ym-context-source {
+  font-size: 12px;
+  color: var(--ym-dim);
+}
+
+.ym-atlas .ym-context-explain {
+  font-size: 13.5px;
+  line-height: 1.44;
+  color: var(--ym-ink);
+  opacity: 0.88;
+  max-width: 72ch;
+}
+
+.ym-atlas .ym-context-note {
+  font-size: 13px;
+  color: var(--ym-dim);
+  line-height: 1.4;
+}
+
+.ym-atlas .ym-context-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ym-atlas .ym-context-chip {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ym-line);
+  background: var(--ym-card);
+  color: var(--ym-ink);
+  font-size: 12.5px;
+  font-weight: 540;
+}
+
+.ym-atlas .ym-context-chip .ym-ico {
+  width: 14px;
+  height: 14px;
+  color: var(--ym-dim);
+}
+
+.ym-atlas .ym-context-chip.is-current {
+  border-color: var(--ym-brand);
+  background: var(--ym-brand);
+  color: var(--ym-on);
+}
+
+.ym-atlas .ym-context-chip.is-current .ym-ico {
+  color: inherit;
+}
+
+.ym-atlas .ym-context-chip.is-other-view {
+  border-style: dashed;
+}
+
+.ym-atlas .ym-context-clear {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ym-line);
+  background: var(--ym-card);
+  color: var(--ym-dim);
+  font-size: 13px;
+  font-weight: 560;
+}
+
+/* ==================== WORKSPACE GRID ==================== */
+.ym-atlas .ym-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(404px, 35.6vw, 536px);
+  gap: var(--ym-gap);
+  align-items: start;
+}
+
+.ym-atlas .ym-atlas-stage-col {
+  height: clamp(580px, calc(100dvh - 180px), 960px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: sticky;
+  top: 16px;
+  background: radial-gradient(ellipse, var(--ym-canvas), transparent 71%);
+}
+
+/* Toolbar above plate */
+.ym-atlas .ym-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ym-atlas .ym-modes {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--ym-line);
+  background: color-mix(in srgb, var(--ym-line) 45%, transparent);
+  border-radius: 14px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.ym-atlas .ym-modes button {
+  border-radius: 11px;
+  height: 37px;
+  padding: 0 14px;
+  font-size: 13.5px;
+  color: var(--ym-dim);
+  font-weight: 550;
+  gap: 7px;
+}
+
+.ym-atlas .ym-count {
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  color: var(--ym-dim);
+}
+
+.ym-atlas .ym-modes [aria-pressed="true"] {
+  background: var(--ym-card);
+  box-shadow: var(--ym-soft);
+  color: var(--ym-ink);
+}
+
+.ym-atlas .ym-figures {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--ym-line);
+  background: color-mix(in srgb, var(--ym-line) 45%, transparent);
+  border-radius: 14px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.ym-atlas .ym-figures button {
+  border-radius: 11px;
+  height: 37px;
+  padding: 0 11px;
+  font-size: 13px;
+  color: var(--ym-dim);
+  font-weight: 550;
+  gap: 5px;
+}
+
+.ym-atlas .ym-figures button[aria-pressed="true"] {
+  background: var(--ym-card);
+  box-shadow: var(--ym-soft);
+  color: var(--ym-ink);
+  font-weight: 600;
+}
+
+.ym-atlas .ym-figures .ym-ico {
+  width: 16px;
+  height: 16px;
+}
+
+.ym-atlas[data-view="brain"] .ym-figures {
+  display: none;
+}
+
+.ym-atlas .ym-tool-btn {
+  height: 41px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ym-line);
+  background: var(--ym-card);
+  color: var(--ym-dim);
+  font-size: 13px;
+  font-weight: 540;
+}
+
+.ym-atlas .ym-tool-btn[aria-pressed="true"] {
+  background: var(--ym-quiet);
+  border-color: var(--ym-brand);
+  color: var(--ym-brand);
+  font-weight: 600;
+}
+
+.ym-atlas .ym-tool-btn .ym-ico {
+  width: 16px;
+  height: 16px;
+}
+
+.ym-atlas .ym-kbd {
+  border: 1px solid var(--ym-line);
+  font: 12px/16px var(--ym-sans);
+  min-width: 18px;
+  text-align: center;
+  border-radius: 5px;
+  padding: 0 4px;
+  color: var(--ym-dim);
+}
+
+/* ==================== STAGE & SVG PLATE ==================== */
+.ym-atlas .ym-stage {
+  flex: 1;
+  position: relative;
+  margin-block: 10px 0;
+  min-height: 0;
+  isolation: isolate;
+  container-type: inline-size;
+}
+
+.ym-atlas .ym-figure,
+.ym-atlas .ym-captions {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ym-atlas .ym-figure {
+  pointer-events: none;
+}
+
+.ym-atlas .ym-guides {
+  fill: none;
+  stroke: var(--ym-pin);
+  stroke-width: 0.8;
+  opacity: 0.14;
+}
+
+.ym-atlas .ym-plate {
+  filter: url(#ym-atlas-graphite);
+}
+
+:root[data-theme="dark"] .ym-atlas .ym-plate,
+:root[data-ink="polar"] .ym-atlas .ym-plate,
+:root[data-ink="amethyst"] .ym-atlas .ym-plate,
+:root[data-ink="graphite"] .ym-atlas .ym-plate,
+.ym-atlas[data-dark="true"] .ym-plate {
+  filter: url(#ym-atlas-silver);
+}
+
+.ym-atlas .ym-zone {
+  cursor: pointer;
+  pointer-events: visiblePainted;
+}
+
+.ym-atlas .ym-zone path {
+  vector-effect: non-scaling-stroke;
+  transition: opacity 0.16s;
+  opacity: 0;
+}
+
+.ym-atlas .ym-zone .ym-area {
+  fill: var(--ym-pin);
+  stroke: var(--ym-pin);
+  stroke-width: 0.95;
+}
+
+.ym-atlas .ym-zone .ym-trace {
+  fill: none;
+  stroke: var(--ym-pin);
+  stroke-width: 2;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.ym-atlas .ym-zone.is-over .ym-area {
+  opacity: 0.22;
+}
+
+.ym-atlas .ym-zone.is-over .ym-trace {
+  opacity: 0.62;
+}
+
+.ym-atlas .ym-zone.is-filtered .ym-area {
+  opacity: 0.34;
+  fill: var(--ym-accent);
+  stroke: var(--ym-accent);
+}
+
+.ym-atlas .ym-zone.is-filtered .ym-trace {
+  opacity: 0.72;
+  stroke: var(--ym-accent);
+}
+
+.ym-atlas .ym-zone.is-chosen .ym-area {
+  opacity: 0.83;
+  fill: url(#ym-atlas-tint);
+  stroke: var(--ym-brand);
+  mix-blend-mode: multiply;
+}
+
+:root[data-theme="dark"] .ym-atlas .ym-zone.is-chosen .ym-area,
+:root[data-ink="polar"] .ym-atlas .ym-zone.is-chosen .ym-area,
+:root[data-ink="amethyst"] .ym-atlas .ym-zone.is-chosen .ym-area,
+:root[data-ink="graphite"] .ym-atlas .ym-zone.is-chosen .ym-area,
+.ym-atlas[data-dark="true"] .ym-zone.is-chosen .ym-area {
+  mix-blend-mode: screen;
+  opacity: 0.78;
+}
+
+.ym-atlas .ym-zone.is-chosen .ym-trace {
+  stroke: var(--ym-low);
+  opacity: 0.78;
+}
+
+.ym-atlas .ym-zone.is-network .ym-area {
+  fill: transparent;
+  opacity: 0;
+}
+
+.ym-atlas .ym-zone.is-network.is-chosen .ym-trace {
+  opacity: 1;
+  stroke-width: 3;
+}
+
+.ym-atlas .ym-zone.is-network.is-filtered .ym-trace {
+  opacity: 0.86;
+  stroke-width: 2.5;
+}
+
+.ym-atlas .ym-zone[data-id="thalamocortical"] .ym-trace,
+.ym-atlas .ym-zone[data-id="scn_pineal"] .ym-trace {
+  stroke-dasharray: 4 5;
+  stroke-width: 1.6;
+}
+
+.ym-atlas .ym-leader {
+  fill: none;
+  stroke: var(--ym-pin);
+  stroke-width: 1.1;
+  opacity: 0.58;
+  stroke-linejoin: round;
+  transition: opacity 0.16s, stroke-width 0.16s;
+}
+
+.ym-atlas .ym-leader.is-muted {
+  opacity: 0.18;
+}
+
+.ym-atlas .ym-leader.is-over,
+.ym-atlas .ym-leader.is-linked {
+  stroke-width: 1.75;
+  opacity: 1;
+}
+
+.ym-atlas .ym-leader.is-filtered {
+  stroke: var(--ym-accent);
+  stroke-width: 1.5;
+  opacity: 0.9;
+}
+
+.ym-atlas .ym-leader.is-chosen {
+  stroke: var(--ym-brand);
+  stroke-width: 1.75;
+  opacity: 1;
+}
+
+.ym-atlas .ym-padding {
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.ym-atlas .ym-point {
+  pointer-events: all;
+  cursor: pointer;
+  color: var(--ym-pin);
+  transition: opacity 0.16s;
+}
+
+.ym-atlas .ym-point.is-muted {
+  opacity: 0.34;
+}
+
+.ym-atlas .ym-point .ym-glyph {
+  pointer-events: none;
+  transition: transform 0.18s;
+}
+
+.ym-atlas .ym-point .ym-halo {
+  fill: currentColor;
+  opacity: 0.16;
+  stroke: currentColor;
+}
+
+.ym-atlas .ym-point .ym-ring {
+  fill: var(--ym-card);
+  stroke: currentColor;
+  stroke-width: 1.35;
+}
+
+.ym-atlas .ym-point .ym-dot {
+  fill: currentColor;
+}
+
+.ym-atlas .ym-point.is-filtered {
+  color: var(--ym-accent);
+}
+
+.ym-atlas .ym-point.is-filtered .ym-halo {
+  opacity: 0.32;
+}
+
+.ym-atlas .ym-point.is-fan-target {
+  color: var(--ym-brand);
+}
+
+.ym-atlas .ym-point.is-fan-target .ym-halo {
+  opacity: 0.28;
+}
+
+.ym-atlas .ym-point.is-chosen {
+  color: var(--ym-brand);
+}
+
+.ym-atlas .ym-point.is-chosen .ym-glyph {
+  transform: scale(1.3);
+}
+
+.ym-atlas .ym-point.is-chosen .ym-ring {
+  stroke-width: 2;
+  fill: var(--ym-on);
+}
+
+.ym-atlas .ym-point.is-over .ym-glyph,
+.ym-atlas .ym-point.is-linked .ym-glyph {
+  transform: scale(1.42);
+}
+
+.ym-atlas .ym-point.is-over .ym-halo,
+.ym-atlas .ym-point.is-linked .ym-halo {
+  opacity: 0.34;
+}
+
+/* Pathways */
+.ym-atlas .ym-pathway {
+  fill: none;
+  stroke-linecap: round;
+  transition: opacity 0.16s, stroke-width 0.16s;
+}
+
+.ym-atlas .ym-pathway-base {
+  stroke: var(--ym-card);
+  stroke-width: 5.2;
+  opacity: 0.88;
+}
+
+.ym-atlas .ym-pathway-all-base {
+  stroke: var(--ym-card);
+  stroke-width: 4.8;
+  opacity: 0.84;
+}
+
+.ym-atlas .ym-pathway-all {
+  stroke: var(--ym-brand);
+  stroke-width: 2.25;
+  opacity: 0.86;
+}
+
+:root[data-theme="dark"] .ym-atlas .ym-pathway-all,
+:root[data-ink="polar"] .ym-atlas .ym-pathway-all,
+:root[data-ink="amethyst"] .ym-atlas .ym-pathway-all,
+:root[data-ink="graphite"] .ym-atlas .ym-pathway-all,
+.ym-atlas[data-dark="true"] .ym-pathway-all {
+  opacity: 0.9;
+}
+
+.ym-atlas .ym-pathway-all.is-dimmed {
+  opacity: 0.28;
+}
+
+.ym-atlas .ym-pathway-all-base.is-dimmed {
+  opacity: 0.3;
+}
+
+.ym-atlas .ym-pathway-active {
+  stroke: var(--ym-brand);
+  stroke-width: 2.8;
+  opacity: 1;
+}
+
+/* ==================== LABELS / TAGS ==================== */
+.ym-atlas .ym-captions {
+  pointer-events: none;
+}
+
+.ym-atlas .ym-tag {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 13px;
+  min-height: 44px;
+  font-size: clamp(13px, 1.83cqw, 15px);
+  padding: 8px 13px;
+  letter-spacing: -0.01em;
+  color: var(--ym-ink);
+  background: var(--ym-card);
+  border: 1px solid var(--ym-line);
+  box-shadow: var(--ym-soft);
+  gap: 8px;
+  text-align: left;
+  font-weight: 530;
+  max-width: 28%;
+  translate: 0 -50%;
+}
+
+.ym-atlas .ym-tag .ym-ico {
+  color: var(--ym-dim);
+  width: 19px;
+  height: 19px;
+}
+
+.ym-atlas .ym-tag.is-left { left: 2%; }
+.ym-atlas .ym-tag.is-right { right: 2%; }
+.ym-atlas .ym-tag.is-r1 { top: 10%; }
+.ym-atlas .ym-tag.is-r2 { top: 35%; }
+.ym-atlas .ym-tag.is-r3 { top: 60%; }
+.ym-atlas .ym-tag.is-r4 { top: 83%; }
+
+.ym-atlas[data-view="brain"] .ym-tag[data-id] {
+  top: 26px;
+  width: max-content;
+  max-width: 31%;
+  left: auto;
+  right: auto;
+  text-align: center;
+}
+
+.ym-atlas[data-view="brain"] .ym-tag[data-id="salience_hpa"],
+.ym-atlas[data-view="brain"] .ym-tag[data-id="scn_pineal"],
+.ym-atlas[data-view="brain"] .ym-tag[data-id="brainstem_vagus"] {
+  top: calc(100% - 26px);
+}
+
+.ym-atlas[data-view="brain"] .ym-tag[data-id="pfc_af7_af8"],
+.ym-atlas[data-view="brain"] .ym-tag[data-id="salience_hpa"] {
+  left: 2%;
+}
+
+.ym-atlas[data-view="brain"] .ym-tag[data-id="thalamocortical"],
+.ym-atlas[data-view="brain"] .ym-tag[data-id="scn_pineal"] {
+  left: 50%;
+  translate: -50% -50%;
+}
+
+.ym-atlas[data-view="brain"] .ym-tag[data-id="hippocampus_memory"],
+.ym-atlas[data-view="brain"] .ym-tag[data-id="brainstem_vagus"] {
+  right: 2%;
+}
+
+.ym-atlas .ym-tag.is-muted {
+  opacity: 0.38;
+}
+
+.ym-atlas .ym-tag.is-filtered {
+  border-color: var(--ym-accent);
+  background: var(--ym-accent-wash);
+  box-shadow: 0 3px 10px rgba(17, 39, 52, 0.12);
+}
+
+.ym-atlas .ym-tag.is-filtered .ym-ico {
+  color: var(--ym-accent);
+}
+
+.ym-atlas .ym-tag.is-fan-target {
+  border-color: color-mix(in srgb, var(--ym-brand) 48%, var(--ym-line));
+}
+
+.ym-atlas .ym-tag.is-over,
+.ym-atlas .ym-tag.is-linked {
+  border-color: var(--ym-pin);
+  box-shadow: 0 4px 12px rgba(17, 39, 52, 0.14);
+  transform: translateY(-2px);
+  opacity: 1;
+}
+
+.ym-atlas .ym-tag.is-chosen {
+  color: var(--ym-on);
+  background: var(--ym-brand);
+  border-color: var(--ym-brand);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ym-brand) 24%, transparent);
+  opacity: 1;
+}
+
+.ym-atlas .ym-tag.is-chosen .ym-ico {
+  color: inherit;
+}
+
+.ym-atlas .ym-tag .ym-short {
+  display: none;
+}
+
+.ym-atlas .ym-tag[data-id="immune_blood"] {
+  max-width: 25%;
+}
+
+@container (min-width: 706px) and (max-width: 780px) {
+  .ym-atlas .ym-tag[data-id="immune_blood"] {
+    padding-inline: 9px;
+  }
+}
+
+.ym-atlas .ym-tag[data-id="kidneys_fluid_thermo"] .ym-long { display: none; }
+.ym-atlas .ym-tag[data-id="kidneys_fluid_thermo"] .ym-short { display: block; }
+
+.ym-atlas .ym-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--ym-dim);
+  font-size: 12.5px;
+  padding: 6px 0 0;
+  text-align: center;
+}
+
+.ym-atlas .ym-hint .ym-ico {
+  width: 15px;
+  height: 15px;
+}
+
+/* ==================== MUSE ELECTRODE PANEL ==================== */
+.ym-atlas .ym-sensors {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 12.5px;
+  margin: 4px auto 4px;
+  width: min(590px, 100%);
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--ym-line);
+  background: color-mix(in srgb, var(--ym-card) 82%, var(--ym-paper));
+  color: var(--ym-dim);
+}
+
+.ym-atlas .ym-sensors-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ym-atlas .ym-sensors h3 {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--ym-ink);
+  margin: 0;
+}
+
+.ym-atlas .ym-sensor-zone {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ym-brand);
+}
+
+.ym-atlas .ym-sensor-jump {
+  align-self: flex-start;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ym-brand);
+  min-height: 30px;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.ym-atlas .ym-montage {
+  position: relative;
+  width: 186px;
+  flex: none;
+}
+
+.ym-atlas .ym-montage [data-contact] {
+  stroke: transparent;
+  stroke-width: 22px;
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.ym-atlas .ym-montage [data-contact].is-active,
+.ym-atlas .ym-montage [data-contact].is-over {
+  fill: var(--ym-brand);
+}
+
+.ym-atlas .ym-montage button {
+  position: absolute;
+  width: 50px;
+  min-height: 40px;
+  font-size: 12px;
+  color: var(--ym-ink);
+  font-weight: 600;
+  border-radius: 9px;
+}
+
+.ym-atlas .ym-montage button.is-over {
+  background: var(--ym-sub);
+}
+
+.ym-atlas .ym-montage button:nth-of-type(odd) { left: -3px; }
+.ym-atlas .ym-montage button:nth-of-type(even) { right: -3px; }
+.ym-atlas .ym-montage button:nth-of-type(-n+2) { top: 0; }
+.ym-atlas .ym-montage button:nth-of-type(n+3) { top: 48px; }
+
+.ym-atlas .ym-montage button[aria-pressed="true"] {
+  background: var(--ym-sub);
+  color: var(--ym-brand);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ==================== DETAIL SHEET ==================== */
+.ym-atlas .ym-detail {
+  min-width: 0;
+  scroll-margin-top: 16px;
+}
+
+.ym-atlas .ym-sheet {
+  padding: clamp(20px, 2vw, 32px);
+  border-radius: 22px;
+  border: 1px solid var(--ym-line);
+  box-shadow: 0 6px 24px rgba(20, 44, 50, 0.06);
+  background: var(--ym-card);
+  min-height: clamp(580px, calc(100dvh - 180px), 960px);
+  display: flex;
+  flex-direction: column;
+}
+
+.ym-atlas .ym-sheet-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ym-atlas .ym-category {
+  color: var(--ym-dim);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  font-weight: 620;
+  letter-spacing: 0.085em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ym-atlas .ym-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ym-atlas .ym-back-to-map {
+  display: none;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ym-line);
+  background: var(--ym-quiet);
+  color: var(--ym-brand);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ym-atlas .ym-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ym-atlas .ym-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 16px 0 11px;
+}
+
+.ym-atlas .ym-hero-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--ym-quiet);
+  color: var(--ym-brand);
+  border-radius: 15px;
+  width: 50px;
+  height: 50px;
+}
+
+.ym-atlas .ym-hero-icon .ym-ico {
+  width: 28px;
+  height: 28px;
+  stroke-width: 1.55;
+}
+
+.ym-atlas .ym-item-title {
+  font: 500 clamp(28px, 2.35vw, 36px)/1.08 var(--ym-serif);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+  color: var(--ym-ink);
+}
+
+.ym-atlas .ym-item-title:focus {
+  outline: none;
+}
+
+.ym-atlas[data-view="brain"] .ym-item-title {
+  font-size: clamp(23px, min(6.6vw, 2.2vw + 15px), 32px);
+}
+
+.ym-atlas .ym-subtitle {
+  color: var(--ym-dim);
+  line-height: 1.48;
+  font-size: 14.5px;
+  text-wrap: pretty;
+}
+
+.ym-atlas .ym-tabs {
+  display: flex;
+  gap: clamp(14px, 1.6vw, 28px);
+  margin: 14px 0 18px;
+  border-bottom: 1px solid var(--ym-line);
+}
+
+.ym-atlas .ym-tabs button {
+  padding: 11px 0;
+  font-size: 14px;
+  color: var(--ym-dim);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  min-height: 44px;
+  font-weight: 540;
+}
+
+.ym-atlas .ym-tabs button[aria-pressed="true"] {
+  color: var(--ym-brand);
+  border-color: currentColor;
+  font-weight: 650;
+}
+
+.ym-atlas .ym-content {
+  overflow-wrap: anywhere;
+  font-size: clamp(14.5px, 1.08vw, 16px);
+  line-height: 1.56;
+}
+
+.ym-atlas .ym-content p {
+  text-wrap: pretty;
+}
+
+.ym-atlas .ym-content h3 {
+  font-size: 16px;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  font-weight: 610;
+  margin: 0 0 10px;
+}
+
+.ym-atlas .ym-rel-title {
+  display: flex;
+  align-items: center;
+  margin: 22px 0 6px;
+  gap: 8px;
+}
+
+.ym-atlas .ym-rel-title h3 {
+  margin: 0;
+}
+
+.ym-atlas .ym-rel-count {
+  font-size: 12.5px;
+  color: var(--ym-dim);
+  background: var(--ym-quiet);
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ym-atlas .ym-link {
+  border-bottom: 1px solid var(--ym-line);
+}
+
+.ym-atlas .ym-link:last-child {
+  border-bottom: 0;
+}
+
+.ym-atlas .ym-link summary,
+.ym-atlas .ym-question summary {
+  display: flex;
+  list-style: none;
+  align-items: center;
+  font-weight: 550;
+  font-size: 14.5px;
+  min-height: 52px;
+  gap: 10px;
+  line-height: 1.3;
+  padding-block: 8px;
+}
+
+.ym-atlas summary::-webkit-details-marker {
+  display: none;
+}
+
+.ym-atlas summary .ym-verb {
+  color: var(--ym-dim);
+  flex: 0 0 112px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 460;
+}
+
+.ym-atlas .ym-verb .ym-ico {
+  width: 16px;
+  height: 16px;
+}
+
+.ym-atlas summary > .ym-icon-slot:last-child {
+  margin-left: auto;
+  transition: transform 0.15s;
+}
+
+.ym-atlas details[open] summary > .ym-icon-slot:last-child {
+  transform: rotate(180deg);
+}
+
+.ym-atlas details[open] summary {
+  color: var(--ym-brand);
+}
+
+.ym-atlas details p,
+.ym-atlas .ym-signal p,
+.ym-atlas .ym-boundary p {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ym-dim);
+}
+
+.ym-atlas details p {
+  padding-bottom: 10px;
+}
+
+.ym-atlas .ym-jump {
+  font-size: 13.5px;
+  color: var(--ym-brand);
+  min-height: 40px;
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.ym-atlas .ym-expand-view {
+  border-radius: 12px;
+  background: var(--ym-quiet);
+  width: 100%;
+  padding: 10px 12px;
+  margin: 0 0 14px;
+}
+
+.ym-atlas .ym-content > p + p,
+.ym-atlas .ym-signal + .ym-signal {
+  margin-top: 16px;
+}
+
+.ym-atlas .ym-signal {
+  margin-block: 16px;
+}
+
+.ym-atlas .ym-signal h3 {
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+
+.ym-atlas .ym-boundary {
+  background: var(--ym-quiet);
+  padding: 14px 16px;
+  border-radius: 14px;
+}
+
+.ym-atlas .ym-boundary h3 {
+  color: var(--ym-ink);
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+
+.ym-atlas .ym-pair {
+  display: flex;
+  align-items: center;
+  font-size: 13.5px;
+  color: var(--ym-dim);
+  margin: 14px 0;
+  gap: 8px;
+}
+
+/* Biomarker chips inside Signals tab */
+.ym-atlas .ym-marker-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ym-line);
+}
+
+.ym-atlas .ym-marker-section h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ym-dim);
+  margin-bottom: 10px;
+}
+
+.ym-atlas .ym-marker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ym-atlas .ym-marker-chip {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ym-line);
+  background: var(--ym-paper);
+  color: var(--ym-ink);
+  font-size: 12.5px;
+  font-weight: 540;
+  gap: 5px;
+}
+
+.ym-atlas .ym-marker-chip .ym-ico {
+  width: 14px;
+  height: 14px;
+  color: var(--ym-accent);
+}
+
+.ym-atlas .ym-marker-chip[aria-pressed="true"] {
+  border-color: var(--ym-accent);
+  background: var(--ym-accent-wash);
+}
+
+/* Quiz progress bar */
+.ym-atlas .ym-quiz-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ym-quiet);
+  font-size: 13px;
+  color: var(--ym-dim);
+}
+
+.ym-atlas .ym-quiz-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ym-ink);
+}
+
+.ym-atlas .ym-quiz-reset {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ym-brand);
+  min-height: 28px;
+}
+
+.ym-atlas .ym-question {
+  border-bottom: 1px solid var(--ym-line);
+}
+
+.ym-atlas .ym-question:last-child {
+  border-bottom: 0;
+}
+
+.ym-atlas .ym-question summary {
+  min-height: 62px;
+  padding: 12px 0;
+}
+
+.ym-atlas .ym-question.is-seen summary {
+  color: var(--ym-ink);
+}
+
+.ym-atlas .ym-notice {
+  display: flex;
+  align-items: flex-start;
+  margin-top: auto;
+  padding-top: 20px;
+  color: var(--ym-dim);
+  font-size: 12.5px;
+  line-height: 1.45;
+  gap: 8px;
+}
+
+.ym-atlas .ym-notice .ym-ico {
+  width: 15px;
+  height: 15px;
+}
+
+/* ==================== SEARCH DIALOG ==================== */
+.ym-atlas-dialog {
+  width: min(92vw, 600px);
+  border: 1px solid var(--ym-line);
+  color: var(--ym-ink);
+  background: var(--ym-card);
+  padding: 22px;
+  border-radius: 22px;
+  height: min(700px, 86dvh);
+  box-shadow: 0 14px 72px rgba(6, 23, 36, 0.28);
+}
+
+.ym-atlas-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.ym-atlas-dialog::backdrop {
+  background: rgba(7, 22, 32, 0.42);
+  backdrop-filter: blur(5px);
+}
+
+.ym-atlas-dialog .ym-dialog-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ym-atlas-dialog .ym-dialog-top h2 {
+  font: 500 26px/1.15 var(--ym-serif);
+  letter-spacing: -0.025em;
+}
+
+.ym-atlas-dialog .ym-query {
+  display: flex;
+  align-items: center;
+  margin-block: 14px;
+  gap: 10px;
+  padding: 0 13px;
+  border: 1px solid var(--ym-stroke);
+  border-radius: 12px;
+  color: var(--ym-dim);
+}
+
+.ym-atlas-dialog .ym-query:focus-within {
+  border-color: var(--ym-brand);
+  box-shadow: 0 0 0 1px var(--ym-brand);
+}
+
+.ym-atlas-dialog .ym-query input {
+  outline: none;
+  min-height: 46px;
+  font-size: 16px;
+  width: 100%;
+  color: var(--ym-ink);
+}
+
+.ym-atlas-dialog .ym-scope {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.ym-atlas-dialog .ym-scope button {
+  flex: 1 0 auto;
+  padding: 8px 10px;
+  min-height: 38px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  color: var(--ym-dim);
+}
+
+.ym-atlas-dialog .ym-scope button[aria-pressed="true"] {
+  color: var(--ym-ink);
+  background: var(--ym-sub);
+  font-weight: 600;
+}
+
+.ym-atlas-dialog .ym-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+  flex: 1;
+}
+
+.ym-atlas-dialog .ym-results h3 {
+  margin: 16px 0 6px;
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--ym-dim);
+}
+
+.ym-atlas-dialog .ym-results h3:first-child {
+  margin-top: 0;
+}
+
+.ym-atlas-dialog .ym-results button {
+  padding: 10px;
+  border-radius: 10px;
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  font-size: 14px;
+  min-height: 44px;
+}
+
+.ym-atlas-dialog .ym-results button > .ym-icon-slot:last-child {
+  margin-left: auto;
+}
+
+.ym-atlas-dialog .ym-results button small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ym-dim);
+  margin-top: 3px;
+}
+
+.ym-atlas-dialog .ym-results p {
+  color: var(--ym-dim);
+  font-size: 14px;
+  margin-block: 10px;
+}
+
+.ym-atlas-dialog .ym-results .ym-return {
+  width: auto;
+  margin-bottom: 8px;
+  color: var(--ym-brand);
+  font-weight: 600;
+}
+
+.ym-atlas-dialog .ym-results .ym-highlight-cta {
+  width: auto;
+  margin: 6px 0 12px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--ym-accent-wash);
+  border: 1px solid color-mix(in srgb, var(--ym-accent) 32%, var(--ym-line));
+  color: var(--ym-ink);
+  font-weight: 600;
+}
+
+/* Hover states */
+@media (hover: hover) {
+  .ym-atlas .ym-round:hover,
+  .ym-atlas .ym-tool-btn:hover,
+  .ym-atlas .ym-filter-pill:hover,
+  .ym-atlas .ym-context-chip:not(.is-current):hover,
+  .ym-atlas .ym-context-clear:hover,
+  .ym-atlas .ym-marker-chip:hover,
+  .ym-atlas .ym-montage button:hover,
+  .ym-atlas .ym-modes button:hover,
+  .ym-atlas .ym-figures button:hover,
+  .ym-atlas-dialog .ym-round:hover,
+  .ym-atlas-dialog .ym-scope button:hover,
+  .ym-atlas-dialog .ym-results button:hover {
+    color: var(--ym-ink);
+    background: var(--ym-sub);
+  }
+  .ym-atlas .ym-tabs button:hover,
+  .ym-atlas summary:hover {
+    color: var(--ym-brand);
+  }
+  .ym-atlas .ym-jump:hover,
+  .ym-atlas .ym-sensor-jump:hover,
+  .ym-atlas .ym-quiz-reset:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}
+
+/* Container breakpoints for stage labels */
+@container (max-width: 705px) {
+  .ym-atlas .ym-tag {
+    min-height: 43px;
+    padding: 8px 10px;
+    max-width: 26%;
+    font-size: 13px;
+    gap: 6px;
+  }
+  .ym-atlas .ym-tag.is-left { left: 0; }
+  .ym-atlas .ym-tag.is-right { right: 0; }
+  .ym-atlas .ym-tag .ym-long { display: none; }
+  .ym-atlas .ym-tag .ym-short { display: block; }
+}
+
+@container (max-width: 510px) {
+  .ym-atlas .ym-tag {
+    font-size: 12px;
+    padding: 6px 8px;
+    text-align: center;
+    min-height: 43px;
+    max-width: 27%;
+    border-radius: 11px;
+    overflow-wrap: anywhere;
+  }
+  .ym-atlas .ym-tag .ym-ico { display: none; }
+  .ym-atlas[data-view="body"] .ym-tag.is-r2 { top: 33%; }
+  .ym-atlas[data-view="body"] .ym-tag.is-r3 { top: 61%; }
+  .ym-atlas[data-view="body"] .ym-tag.is-r4 { top: 86%; }
+  .ym-atlas[data-view="brain"] .ym-tag[data-id] {
+    padding: 4px 5px;
+    max-width: 30%;
+    font-size: clamp(11px, 3.2cqw, 12px);
+  }
+}
+
+/* Viewport breakpoints */
+@media (max-width: 1160px) {
+  .ym-atlas .ym-workspace {
+    grid-template-columns: minmax(0, 1fr) 396px;
+  }
+  .ym-atlas .ym-sensors {
+    gap: 10px;
+    font-size: 12px;
+  }
+}
+
+@media (min-width: 931px) and (max-height: 760px) {
+  .ym-atlas .ym-atlas-stage-col {
+    height: max(480px, calc(100dvh - 150px));
+  }
+  .ym-atlas .ym-sheet {
+    min-height: max(480px, calc(100dvh - 150px));
+    padding: 20px 22px;
+  }
+  .ym-atlas .ym-heading { margin: 10px 0 10px; }
+  .ym-atlas .ym-tabs { margin: 8px 0 14px; }
+  .ym-atlas .ym-rel-title { margin: 14px 0 4px; }
+  .ym-atlas .ym-link summary { min-height: 45px; }
+  .ym-atlas .ym-montage { width: 155px; }
+  .ym-atlas .ym-montage button { min-height: 36px; width: 41px; font-size: 11px; }
+  .ym-atlas .ym-montage button:nth-of-type(n+3) { top: 38px; }
+}
+
+@media (max-width: 930px) {
+  .ym-atlas .ym-filter-label {
+    display: none;
+  }
+  .ym-atlas .ym-workspace {
+    display: block;
+    max-width: 760px;
+    margin-inline: auto;
+  }
+  .ym-atlas .ym-atlas-stage-col {
+    position: relative;
+    top: auto;
+    height: clamp(470px, 95vw, 700px);
+    margin-bottom: 14px;
+  }
+  .ym-atlas[data-view="brain"] .ym-atlas-stage-col {
+    height: clamp(500px, 96vw, 720px);
+  }
+  .ym-atlas .ym-sheet {
+    min-height: 0;
+    padding: 22px;
+  }
+  .ym-atlas .ym-back-to-map {
+    display: inline-flex;
+  }
+  .ym-atlas .ym-kbd {
+    display: none;
+  }
+  .ym-atlas .ym-hint {
+    font-size: 12px;
+  }
+  .ym-atlas .ym-tabs {
+    gap: 20px;
+  }
+}
+
+@media (max-width: 630px) {
+  .ym-atlas .ym-toolbar {
+    gap: 6px;
+  }
+  .ym-atlas .ym-modes button {
+    font-size: 13px;
+    gap: 6px;
+    padding-inline: 11px;
+    height: 38px;
+  }
+  .ym-atlas .ym-figures button {
+    font-size: 12.5px;
+    padding: 0 9px;
+    height: 38px;
+  }
+  .ym-atlas .ym-tool-btn {
+    height: 44px;
+    padding: 0 11px;
+    font-size: 12.5px;
+  }
+  .ym-atlas .ym-tool-btn .ym-tool-label-search {
+    display: none;
+  }
+  .ym-atlas .ym-stage {
+    margin-top: 8px;
+  }
+  .ym-atlas .ym-sheet {
+    border-radius: 18px;
+    padding: 16px;
+  }
+  .ym-atlas .ym-tabs {
+    gap: 0;
+    justify-content: space-between;
+    margin-block: 8px 14px;
+  }
+  .ym-atlas .ym-tabs button {
+    font-size: 13px;
+  }
+  .ym-atlas .ym-category {
+    font-size: 11px;
+  }
+  .ym-atlas .ym-stepper .ym-round {
+    width: 44px;
+    height: 44px;
+  }
+  .ym-atlas .ym-back-to-map {
+    min-height: 44px;
+  }
+  .ym-atlas .ym-heading {
+    margin-top: 10px;
+    gap: 11px;
+  }
+  .ym-atlas .ym-hero-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+  }
+  .ym-atlas .ym-hero-icon .ym-ico {
+    width: 24px;
+    height: 24px;
+  }
+  .ym-atlas .ym-item-title {
+    font-size: clamp(23px, 7vw, 28px);
+    overflow-wrap: anywhere;
+  }
+  .ym-atlas .ym-subtitle {
+    font-size: 14px;
+  }
+  .ym-atlas .ym-link summary {
+    gap: 6px;
+    font-size: 14px;
+  }
+  .ym-atlas summary .ym-verb {
+    font-size: 12px;
+    flex-basis: 98px;
+  }
+  .ym-atlas .ym-sensors {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .ym-atlas .ym-montage {
+    width: 174px;
+    align-self: center;
+  }
+  .ym-atlas .ym-montage button {
+    font-size: 11px;
+    width: 46px;
+  }
+  .ym-atlas .ym-montage button:nth-of-type(n+3) {
+    top: 42px;
+  }
+  .ym-atlas-dialog {
+    padding: 16px;
+  }
+  .ym-atlas-dialog .ym-scope button {
+    font-size: 12px;
+    padding: 6px 5px;
+  }
+}
+
+@media (max-width: 365px) {
+  .ym-atlas .ym-modes button { padding-inline: 8px; font-size: 12px; }
+  .ym-atlas .ym-figures button { padding-inline: 7px; font-size: 11.5px; }
+  .ym-atlas .ym-tabs button { font-size: 12px; }
+  .ym-atlas .ym-sheet { padding: 13px; }
+  .ym-atlas .ym-hint { font-size: 11px; }
+  .ym-atlas summary .ym-verb { flex-basis: 86px; gap: 3px; font-size: 11px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ym-atlas *,
+  .ym-atlas *::before,
+  .ym-atlas *::after,
+  .ym-atlas-dialog *,
+  .ym-atlas-dialog *::before,
+  .ym-atlas-dialog *::after {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

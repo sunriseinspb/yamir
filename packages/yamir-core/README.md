@@ -40,3 +40,16 @@ PYTHONPATH=packages/yamir-core python3 -m yamir_core.cli serve-demo --db /tmp/ya
 ```bash
 PYTHONPATH=packages/yamir-core python3 -m unittest discover -s packages/yamir-core/tests -v
 ```
+
+## Pure-Stdlib Modules
+
+| Module | Purpose |
+| :--- | :--- |
+| `yamir_core/engine.py` | 30-day rolling personal corridors (`A-033`), dual-verdict labs, and `R-01Q` trial stats |
+| `yamir_core/biophysics.py` | White-box ODE models (Borbely Process S + C, Forger-Jewett-Kronauer circadian phase, caffeine clearance, HR recovery) |
+| `yamir_core/n1_statespace.py` | Autocorrelation-aware N-of-1 state-space analysis, carryover checks, and synoptic episode clustering |
+| `yamir_core/lab_table2d.py` | 2D column-geometry lab PDF table parser (`pdftotext -bbox-layout`, quarantining previous-result columns) |
+| `yamir_core/pico_search.py` | Local PICO routing with explicit `abstain` gating |
+| `yamir_core/biosignal_ring.py` | Bounded raw biosignal ring buffer (`EDF+`, JSONL.gz, optional `pyarrow` Parquet) with TTL rotation |
+| `yamir_core/biosignal_dsp.py` | Pure-stdlib optical MBLL/SCR, frontal PPG, IMU/respiration/BCG features, and conservative REM vs. N2 separation |
+| `yamir_core/solar.py` | Local astronomical sunrise, sunset, and twilight windows |

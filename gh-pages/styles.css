@@ -7762,6 +7762,28 @@ html.sheet-open,html.sheet-open body { overflow:hidden; overscroll-behavior:none
 }
 @keyframes kitPanelEnter { from { transform:translate(var(--x-enter),var(--y-enter)); opacity:.7 } }
 
+/* YAMIR v0.10 Atlas integration hooks */
+#meAtlasHost { margin-top: 8px; }
+.me-marker-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.me-marker-atlas-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--brand-wash);
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.me-marker-atlas-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (hover: hover) {
+  .me-marker-atlas-btn:hover { background: var(--sub); border-color: var(--brand); }
+}
+
 
 .demo-strip { background: var(--sub); color: var(--brand); font-size: 13px; }
 .demo-strip .wrap { display: flex; align-items: center; gap: 20px; }

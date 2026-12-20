@@ -24,6 +24,7 @@ import re
 import sqlite3
 import stat
 from statistics import median
+import sys
 from typing import Any, Mapping, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -1375,6 +1376,20 @@ def read_lab_annotations(live_db_path: Path | str) -> dict[str, Any]:
     return data if isinstance(data, dict) and data.get("schema") == 1 else {}
 
 
+def _import_n1_statespace() -> Any | None:
+    try:
+        from yamir_core.n1_statespace import evaluate_n1_statespace
+    except ImportError:
+        core_pkg = Path(__file__).resolve().parent.parent / "packages" / "yamir-core"
+        if core_pkg.is_dir() and str(core_pkg) not in sys.path:
+            sys.path.insert(0, str(core_pkg))
+        try:
+            from yamir_core.n1_statespace import evaluate_n1_statespace
+        except ImportError:
+            return None
+    return evaluate_n1_statespace
+
+
 def review_research_trial(live_db_path: Path | str, *, trial_id: str) -> dict[str, Any]:
     """Read-only honest R-01Q review with ABAB confidence cap (`C1`..`C3`) and typed verdict."""
     clean_id = _validate_id(trial_id, field="trial_id")
@@ -1420,12 +1435,21 @@ def review_research_trial(live_db_path: Path | str, *, trial_id: str) -> dict[st
     if not isinstance(unverified, dict):
         unverified = {}
 
+    ss_cases: list[dict[str, Any]] = []
     for c in cases:
         status = str(c["execution_status"])
         arm = str(c["planned_arm"])
         score = _safe_float(c["outcome_score"])
         if score == 4 and unverified.get(c["case_id"]) == c["updated_at"]:
             score = None
+        ss_cases.append(
+            {
+                "case_date": str(c["case_date"]),
+                "planned_arm": arm,
+                "execution_status": status,
+                "outcome_score": score,
+            }
+        )
         if status == "skipped":
             skipped_count += 1
             continue
@@ -1500,6 +1524,19 @@ def review_research_trial(live_db_path: Path | str, *, trial_id: str) -> dict[st
         )
         next_move_kind = "challenge"
 
+    ss_fn = _import_n1_statespace()
+    state_space_res = (
+        ss_fn(ss_cases, min_eligible_cases=min_eligible, min_per_arm=min_arm)
+        if ss_fn is not None
+        else None
+    )
+    if state_space_res is not None and trial["status"] == "stopped_by_owner":
+        state_space_res = {
+            **state_space_res,
+            "verdict": "stopped_by_owner",
+            "suppressed_by_owner_stop": True,
+        }
+
     return {
         "contract_id": RESEARCH_CONTRACT_ID,
         "trial_id": clean_id,
@@ -1531,6 +1568,7 @@ def review_research_trial(live_db_path: Path | str, *, trial_id: str) -> dict[st
         },
         "verdict": verdict,
         "personal_evidence_level": personal_confidence,
+        "state_space": state_space_res,
         "external_literature_count": len(lit_rows),
         "external_literature": [dict(r) for r in lit_rows],
         "summary_ru": summary_ru,

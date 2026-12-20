@@ -708,6 +708,9 @@
       state.sphere.setTheme(pal.theme);
       sensorSphere?.setTheme(pal.theme);
     }
+    if (yamirAtlas && typeof yamirAtlas.setDark === "function") {
+      yamirAtlas.setDark(pal.theme === "dark");
+    }
     try {
       window.YamirDemoMemory.setItem("yamir_look_v3", JSON.stringify(state.look));
     } catch (_) {
@@ -2178,22 +2181,30 @@ function renderDemoStory(data, heading, sub) {
       const isTaken = it.status === "taken";
       const invSt = String(it.inventory_status || "unknown");
       const isOutOfStock = invSt === "missing" || invSt === "empty";
-      const slotLabel = SCHEDULE_RU[it.schedule] || it.schedule || "";
+      const slotLabel = it.card_slot_ru || SCHEDULE_RU[it.schedule] || it.schedule || "";
       const slotNorm = String(it.schedule || "").trim().toLowerCase();
       const stockTag = invSt === "missing" ? "Ждёт доставки" : invSt === "empty" ? "Закончилось" : "";
       const displayName = it.short_name || it.name;
-      const scheduleVals = new Set(Object.values(SCHEDULE_RU));
+      const scheduleVals = new Set([...Object.values(SCHEDULE_RU), "В обед", "At lunch"]);
+      const shortHint = String(it.short_hint ?? "").trim();
       const details = [];
-      for (const value of [it.dose_text, it.timing_rule, it.spacing_notes]) {
-        const rawText = String(value ?? "").trim();
-        if (!rawText) continue;
-        const low = rawText.toLowerCase();
-        if (low === slotNorm || rawText === slotLabel || rawText === stockTag) continue;
-        const mapped = SCHEDULE_RU[low] || SCHEDULE_RU[rawText];
-        if (mapped) {
-          if (mapped !== slotLabel && !details.includes(mapped)) details.push(mapped);
-        } else if (!details.includes(rawText)) {
-          details.push(rawText);
+      if (shortHint) {
+        if (shortHint.toLowerCase() !== slotNorm && shortHint !== slotLabel && shortHint !== stockTag) {
+          details.push(shortHint);
+        }
+      } else {
+        for (const value of [it.dose_text, it.timing_rule]) {
+          const rawText = String(value ?? "").trim();
+          if (!rawText) continue;
+          const low = rawText.toLowerCase();
+          if (low === slotNorm || rawText === slotLabel || rawText === stockTag) continue;
+          const mapped = SCHEDULE_RU[low] || SCHEDULE_RU[rawText];
+          if (mapped) {
+            if (mapped !== slotLabel && !details.includes(mapped)) details.push(mapped);
+          } else {
+            details.push(rawText);
+            break;
+          }
         }
       }
       const doseNodes = joinParts([
@@ -2998,6 +3009,13 @@ function renderDemoStory(data, heading, sub) {
       el("button",{type:"button",className:"link-btn is-accent",onClick:open}, en ? "Compare →" : "Сравнить →")),
       bars, el("div",{className:"between"}, output,
         el("small", {textContent:[source, samples.length+" / "+dates.length, median == null ? "" : (en ? "Median " : "Медиана ") + fmtSleepHours(median)].filter(Boolean).join(" · ")}))].forEach(node => host.appendChild(node));
+    const ms = data.sleep_analysis?.muse_eeg?.eeg_stage_probs_summary;
+    if (ms && ms.available) {
+      host.appendChild(el("small", {
+        className: "night-reading",
+        textContent: `Muse (C2): Лёгкий N1/N2 ${ms.n1_n2_light_min ?? "—"} мин · REM ${ms.rem_min ?? "—"} мин · Неопределённо ${ms.uncertain_light_rem_min ?? "—"} мин`,
+      }));
+    }
   }
 
   function renderDaylight(data) {
@@ -6266,6 +6284,21 @@ function renderDemoStory(data, heading, sub) {
       const kindLabels = enSearch
         ? { evidence_finding: "Finding", evidence_source: "Source", measurement_passport: "Measurement passport", science_radar: "Radar" }
         : { evidence_finding: "Находка", evidence_source: "Источник", measurement_passport: "Паспорт метрики", science_radar: "Радар" };
+      const er = sr.epistemic_route;
+      if (er && typeof er === "object") {
+        searchResultsHost.appendChild(el("small", {
+          textContent: er.route
+            ? (enSearch ? `Route: ${er.route}` : `Маршрут запроса: ${er.route}`) + (er.personal_data_status === "passport_blocked" ? (enSearch ? " · passport blocked" : " · блок по паспорту метрики") : "")
+            : "",
+        }));
+      }
+      if (sr.abstain_recommended) {
+        searchResultsHost.appendChild(el("small", {
+          textContent: enSearch
+            ? "Honest abstention: insufficient applicable local evidence, or query concerns a forecast/personal measurement."
+            : "Честный отказ: недостаточно применимых локальных доказательств или запрос относится к прогнозу/личному замеру",
+        }));
+      }
       if (!hits.length) {
         searchResultsHost.appendChild(el("small", { textContent: enSearch ? "No matching local cards or radar papers." : "По запросу локальных карточек и статей радара не найдено." }));
         return;
@@ -10509,6 +10542,9 @@ function submitCogPayload(s, payload) {
     apiPost("/api/v1/actions/prefs", { locale: I18N.getLocale(), unit_system: I18N.getUnitSystem(), lab_unit_system: I18N.getLabUnitSystem() })
       .then((res) => { if (res && res.prefs) state.prefs = res.prefs; }).catch(() => {});
     I18N.translateDom(document.documentElement);
+    if (yamirAtlas && typeof yamirAtlas.setLang === "function") {
+      yamirAtlas.setLang(I18N.isEn() ? "en" : "ru");
+    }
     refreshCurrentSheet();
     loadToday(state.targetDate);
     if (state.activeTab === "timeline") loadTimeline();
@@ -10928,8 +10964,20 @@ function submitCogPayload(s, payload) {
         const valDisp = val != null && String(val).trim() ? fmtLabMarkerValue(m.marker_key || m.marker, val, m.unit, m.display_variants) : `— ${m.unit || ""}`.trim();
         const before = !m.is_qualitative && m.previous_date && m.previous_date < m.latest_date && meNumber(m.previous_value) !== null
           ? formatShortDateRu(m.previous_date) + " · " + fmtLabMarkerValue(m.marker_key || m.marker,m.previous_value,m.canonical_unit || m.unit) : "";
+        const mKey = m.marker_key || m.marker || "";
+        const hasAtlasLabel = Boolean(mKey && window.LabLabels && Object.prototype.hasOwnProperty.call(window.LabLabels, mKey));
+        const atlasJumpBtn = hasAtlasLabel
+          ? el("button", {
+              type: "button",
+              className: "me-marker-atlas-btn",
+              "aria-label": "Открыть в Атласе",
+              title: "Открыть в Атласе",
+              textContent: "В Атласе",
+              onClick: () => openAtlasMarker(mKey, meText("Здоровье · Анализы", "Health · Labs")),
+            })
+          : null;
         return el("div", {className:"me-marker"},
-          el("div", null, el("b",null,name), before ? el("small",null,before) : null),
+          el("div", null, el("div", {className:"me-marker-head"}, el("b",null,name), atlasJumpBtn), before ? el("small",null,before) : null),
           el("div", null, el("b",null,valDisp), tagParts.length ? el("small",null,tagParts.join(" · ")) : null));
       });
       if (ratios.length > 0) {
@@ -10943,7 +10991,8 @@ function submitCogPayload(s, payload) {
 
     bloodCard.appendChild(
       el("div", { className: "form-actions" },
-        el("button", { type: "button", className: "link-btn is-accent", onClick: openVlmWizardSheet }, makeIcon("grid", 17), meText("Загрузить анализы","Upload lab results"))
+        el("button", { type: "button", className: "link-btn is-accent", onClick: openVlmWizardSheet }, makeIcon("grid", 17), meText("Загрузить анализы","Upload lab results")),
+        el("button", { type: "button", className: "link-btn", onClick: () => { state.meLayer = "atlas"; renderMe(); } }, makeIcon("layers", 17), meText("Открыть Атлас","Open Atlas"))
       )
     );
     left.appendChild(bloodCard);
@@ -11093,6 +11142,15 @@ function submitCogPayload(s, payload) {
       makeRowBtn("clock", "Синхронизация и Apple Health", meQueueLabel(), "", openSyncSheet),
       state.lastOutboxSummary ? el("p", { role: "status", textContent: state.lastOutboxSummary }) : null,
       el("h3", { textContent: "Последние квитанции обмена" }));
+    const cq = state.meData?.compute_queue;
+    if (cq) {
+      sync.appendChild(makePairRow(
+        "Очередь Mac Burst",
+        !cq.available
+          ? "Очередь не инициализирована"
+          : (cq.queued > 0 ? `Mac выключен · в очереди ${cq.queued}` : `Очередь пуста · выполнено ${cq.succeeded || 0}`)
+      ));
+    }
     const rows = Array.isArray(receipts) ? receipts.filter(Boolean) : [];
     if (!rows.length) {
       sync.appendChild(el("small", { textContent: Array.isArray(receipts)
@@ -11192,9 +11250,34 @@ function submitCogPayload(s, payload) {
     host.appendChild(el("div", { className: "personal-grid me-grid me-settings" }, left, right));
   }
 
+  let yamirAtlas = null;
+
+  function ensureAtlas() {
+    const host = document.getElementById("meAtlasHost");
+    if (!host || !window.YamirAtlas || typeof window.YamirAtlas.mount !== "function") return null;
+    if (!yamirAtlas) {
+      yamirAtlas = window.YamirAtlas.mount(host, {
+        lang: I18N.isEn() ? "en" : "ru",
+        assetBase: window.YamirDemo ? "." : "/static",
+        platePrefix: "atlas-",
+        dark: document.documentElement.dataset.theme === "dark",
+      });
+    }
+    return yamirAtlas;
+  }
+
+  function openAtlasMarker(markerKey, sourceLabel) {
+    state.meLayer = "atlas";
+    if (state.activeTab !== "me") switchTab("me");
+    else renderMe();
+    const inst = ensureAtlas();
+    if (inst && markerKey) inst.openMarker(markerKey, sourceLabel || "");
+  }
+
   function drawProfileLayers() {
     const hHost = document.getElementById("meHealthHost");
     const sHost = document.getElementById("meSystemHost");
+    const aHost = document.getElementById("meAtlasHost");
     if (!hHost || !sHost) return;
     document.querySelectorAll("#meLayerSegment button").forEach((b) => {
       b.setAttribute("aria-pressed", b.dataset.meLayer === state.meLayer ? "true" : "false");
@@ -11210,6 +11293,24 @@ function submitCogPayload(s, payload) {
       }
     }
 
+    if (state.meLayer === "atlas") {
+      hHost.classList.add("is-hidden");
+      sHost.classList.add("is-hidden");
+      if (aHost) {
+        aHost.classList.remove("is-hidden");
+        const inst = ensureAtlas();
+        if (inst) {
+          inst.setLang(I18N.isEn() ? "en" : "ru");
+          inst.setDark(document.documentElement.dataset.theme === "dark");
+        } else {
+          clear(aHost);
+          aHost.appendChild(el("p", { role: "status", textContent: meText("Атлас недоступен", "Atlas unavailable") }));
+        }
+        return;
+      }
+    }
+
+    aHost?.classList.add("is-hidden");
     if (state.meLayer === "health" || state.meLayer === "overview") {
       sHost.classList.add("is-hidden");
       hHost.classList.remove("is-hidden");
@@ -11688,6 +11789,21 @@ function submitCogPayload(s, payload) {
         nodes.push(makePairRow("Давление", outdoor.pressure_hpa != null ? `${Math.round(outdoor.pressure_hpa)} гПа` : "—"));
         if (outdoor.cloud_cover_pct != null) nodes.push(makePairRow("Облачность", `${Math.round(outdoor.cloud_cover_pct)} %`));
       }
+      const bio = state.todayData?.biophysics;
+      if (bio && bio.available) {
+        nodes.push(el("h3", { textContent: "Биофизика дня (C2 ODE proxy)" }));
+        nodes.push(makePairRow("Окно утреннего света", bio.circadian?.advance_window_local || "—"));
+        nodes.push(makePairRow("Окно осторожности вечером", bio.circadian?.delay_caution_local || "—"));
+        nodes.push(makePairRow("Вечерняя отсечка кофеина", bio.caffeine_cutoff_local || "—"));
+        nodes.push(el("small", { textContent: "C2 ODE proxy ≠ лабораторный DLMO; расчёт ориентировочный." }));
+      }
+      const syn = state.todayData?.synoptic_episodes;
+      if (syn && syn.available && syn.episode_count > 0) {
+        const lastEp = Array.isArray(syn.episodes) && syn.episodes.length ? syn.episodes[syn.episodes.length - 1] : null;
+        const epDir = lastEp ? (lastEp.direction === "drop" ? "спад" : "рост") : "";
+        const epTxt = lastEp ? `${syn.episode_count} · посл. ${epDir} ΔP24h ${lastEp.peak_delta_24h} гПа` : String(syn.episode_count);
+        nodes.push(makePairRow("Барические эпизоды (14 дн.)", epTxt));
+      }
       nodes.push(makeRowBtn("house", "Среда дома", "Температура, влажность, воздух и свет", "", openClimateSheet));
       nodes.push(makeRowBtn("options", "Изменить город", getCityLabel(prefs), "", openPreferencesSheet));
       return nodes;
@@ -11767,6 +11883,13 @@ function submitCogPayload(s, payload) {
         nodes.push(makePairRow("Источник", sleepCard.source_label_ru || sleepCard.source_id || "—"));
       } else {
         nodes.push(el("p", { textContent: "В полученных данных заметных отклонений нет. Свежесть приёмщиков и пропуски показаны отдельно." }));
+      }
+      const sp = state.todayData?.biophysics?.sleep_pressure;
+      if (sp) {
+        const spVal = sp.state_certainty === "uncertain_missing_sleep"
+          ? `[${sp.s_min ?? "—"}..${sp.s_max ?? "—"}] (пропуск сна)`
+          : String(sp.s_current ?? "—");
+        nodes.push(makePairRow("Давление сна (Borbély, C2)", spVal));
       }
       nodes.push(makeRowBtn("timeline", "Показать на Линии", "Многослойная сцепка и периоды", "", () => { closeSheet(false); switchTab("timeline"); }));
       nodes.push(makeRowBtn("receiver", "Приёмщики", "Проверить свежесть 9 каналов", "", openReceiversSheet));
@@ -12093,7 +12216,7 @@ function submitCogPayload(s, payload) {
             nodes.push(makeHabitRow(it, st));
             return;
           }
-          nodes.push(makeRowBtn("pill", uSpan(it.name), joinParts([SCHEDULE_RU[it.schedule] || it.schedule, it.dose_text ? uSpan(it.dose_text) : null]), st, () => openMedicineSheet(it)));
+          nodes.push(makeRowBtn("pill", uSpan(it.short_name || it.name), joinParts([it.card_slot_ru || SCHEDULE_RU[it.schedule] || it.schedule, (it.short_hint || it.dose_text) ? uSpan(it.short_hint || it.dose_text) : null]), st, () => openMedicineSheet(it)));
         });
       }
       nodes.push(makeRowBtn("me", "Курсы и привычки в «Я»", "Правила, остатки и доказательный гид", "", () => { closeSheet(false); state.meLayer = "health"; switchTab("me"); }));
@@ -12134,7 +12257,7 @@ function submitCogPayload(s, payload) {
       const isTaken = previous === "taken";
       const nodes = [
         el("small", {className:"sheet-subhead", textContent:isHabit ? "Полезная привычка" : "Правила приёма"}),
-        makePairRow("Расписание", timing.schedule || "По плану"),
+        makePairRow("Расписание", it.card_slot_ru || timing.schedule || "По плану"),
       ];
       if (isHabit && timing.details.length) nodes.push(makePairRow(meText("Условия", "Details"),el("span", null,...joinParts(timing.details))));
       if (!isHabit) nodes.push(
@@ -12439,6 +12562,21 @@ function submitCogPayload(s, payload) {
         article ? makeRowBtn("book", "Исследование и ограничения", "", "", () => openRadarArticleSheet(article)) : null,
         !idea ? makePairRow("Режим проверки", `${triggerModeLabel}${tr.action_delay_min ? ` · ${tr.action_delay_min} мин` : ""}`) : null,
         !idea ? makePairRow("Итог на сейчас", rev.verdict_ru || tr.verdict_ru || "Накапливаем наблюдения") : null,
+        (() => {
+          const ss = rev.state_space;
+          if (!ss) return null;
+          if (ss.suppressed_by_owner_stop || tr.status === "stopped_by_owner") {
+            return el("small", { textContent: "Проба остановлена владельцем — статистический вывод не применяется." });
+          }
+          const rows = [
+            makePairRow("89% CrI", Array.isArray(ss.cri_89) ? `[${ss.cri_89[0]}, ${ss.cri_89[1]}]` : "—"),
+            makePairRow("95% CrI", Array.isArray(ss.cri_95) ? `[${ss.cri_95[0]}, ${ss.cri_95[1]}]` : "—"),
+            makePairRow("Эффективная выборка (N_eff)", ss.n_eff != null ? String(ss.n_eff) : "—"),
+            makePairRow("Пропуски Калмана (K=0)", ss.kalman_missing_skips != null ? String(ss.kalman_missing_skips) : "—"),
+          ];
+          if (ss.carryover_warning) rows.push(makePairRow("Последействие (carryover)", "Заметно → рекомендуются блоки AABB"));
+          return makeFold("Модель с памятью состояний (N-of-1)", "", rows);
+        })(),
         timerPanel,
         makeRowBtn("bell", "Настроить напоминание и триггер", CADENCE_LABELS_RU[tr.reminder_cadence || "daily_evening"] || "", tr.reminder_time_local || (tr.action_delay_min ? `${tr.action_delay_min}м` : ""), () => openReminderSheet(tr)),
         tr.status === "active" || tr.status === undefined
@@ -13633,13 +13771,27 @@ function submitCogPayload(s, payload) {
           const unitInp = el("input", { type: "text", maxlength: 32, className: "text-input", value: row.unit || "", placeholder: catItem ? `Ед. (напр. ${catItem.canonical_unit})` : "Ед. изм. (обяз.)", onInput: (e) => { resetConfirmation(); row.unit = e.target.value.trim(); row.needs_review = !catItem || !row.unit; } });
           const delBtn = el("button", { type: "button", className: "choice-btn", textContent: "✕", onClick: () => { state.labDraftRows.splice(idx, 1); renderRows(); } });
           const rawName = row.raw_name ? el("small", { "data-user-text": "1", textContent: `В бланке «${row.raw_name}»` }) : null;
-          rowsHost.appendChild(el("div", { className: "recon-item" }, rawName, sel, el("div", { className: "form-actions" }, valInp, unitInp, delBtn)));
+          const metaParts = [
+            row.extraction_mode === "local_pdf_table2d" ? "2D-таблица" : "",
+            row.comparator ? `знак ${row.comparator}` : "",
+            row.previous_values_quarantined ? "Предыдущее значение в карантине" : "",
+            row.loinc_code ? `LOINC ${row.loinc_code}` : "",
+          ].filter(Boolean);
+          const metaNote = metaParts.length ? el("small", { "data-user-text": "1", textContent: metaParts.join(" · ") }) : null;
+          rowsHost.appendChild(el("div", { className: "recon-item" }, rawName, metaNote, sel, el("div", { className: "form-actions" }, valInp, unitInp, delBtn)));
         });
+        if (state.labPendingMarkers && state.labPendingMarkers.length) {
+          rowsHost.appendChild(el("small", {
+            "data-user-text": "1",
+            textContent: `В работе / пустая текущая ячейка: ${state.labPendingMarkers.map((p) => typeof p === "string" ? p : (p.raw_name || p.marker_key || "")).filter(Boolean).join(", ")} — предыдущее значение не подставлено`,
+          }));
+        }
       };
 
       const applyExtract = (res) => {
         if (state.currentSheet !== sheet) return;
         statusMsg.textContent = res.message_ru || "Черновик подготовлен — проверьте числа и единицы.";
+        state.labPendingMarkers = res.pending_markers || [];
         state.labDraftRows = (res.mapped_markers || []).map((m) => ({
           marker: findMarker(m.mapped_marker_key)?.key || "",
           raw_name: m.raw_name ?? "",
@@ -13647,6 +13799,11 @@ function submitCogPayload(s, payload) {
           unit: m.unit || "",
           ref_low: m.ref_low_parsed !== null && m.ref_low_parsed !== undefined ? m.ref_low_parsed : "",
           ref_high: m.ref_high_parsed !== null && m.ref_high_parsed !== undefined ? m.ref_high_parsed : "",
+          comparator: m.comparator || "",
+          previous_values_quarantined: Boolean(m.previous_values_quarantined),
+          loinc_code: m.loinc_code || "",
+          bbox: m.bbox || null,
+          extraction_mode: res.extraction_mode || "",
           needs_review: Boolean(m.needs_review) || !m.unit || m.numeric_value === null || m.numeric_value === undefined,
         }));
         dateInp.value = res.document_date || "";
@@ -13766,6 +13923,7 @@ function submitCogPayload(s, payload) {
                 });
                 state.labDraftRows = [];
                 state.labDraftMeta = null;
+                state.labPendingMarkers = [];
                 notify(`Сохранено показателей: ${res.saved_count}`);
                 await loadMePreview();
                 closeSheet(false);
