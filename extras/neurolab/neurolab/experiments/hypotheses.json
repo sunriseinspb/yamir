@@ -1,0 +1,56 @@
+[
+  {
+    "id": "hyp_frontal_theta_fatigue",
+    "title": "Фронтальная тета как ранний маркер когнитивной усталости до субъективного спада",
+    "evidence_tier": "proven",
+    "source": "Krigolson et al., 2025 (Medical Science Educator, PMID 41112916)",
+    "template_id": "office_focus",
+    "status": "testing",
+    "notes": "Проверяем на блоках сольной работы 60–90 мин с тегами ясности до/после и неразрушающей отсечкой речи."
+  },
+  {
+    "id": "hyp_dmn_alpha_theta_incubation",
+    "title": "Подача вопроса голосом на входе в альфа-тета покой усиливает ассоциативные инсайты",
+    "evidence_tier": "pilot",
+    "source": "Horowitz et al., 2023 (Scientific Reports / MIT Dormio, PMID 37188795)",
+    "template_id": "dmn_incubation",
+    "status": "testing",
+    "notes": "Движок ждёт 20 с чистого контакта без движения при росте z-score alpha/theta и тихо озвучивает выбранный вопрос локальным нейро-голосом."
+  },
+  {
+    "id": "hyp_context_switching_fnirs",
+    "title": "Частые переключения между чатами повышают нагрузку fNIRS и ускоряют спад вовлечённости",
+    "evidence_tier": "exploratory",
+    "source": "Исследовательская N-of-1 гипотеза + оптический fNIRS в Muse S Athena",
+    "template_id": "office_focus",
+    "status": "testing",
+    "notes": "Отслеживаем рост фронтальной Theta (без Delta) при переключениях контекста и восстановление после паузы."
+  },
+  {
+    "id": "hyp_cyclic_sighing_reset",
+    "title": "5 минут циклических вздохов после серии созвонов/чатов быстрее снимают напряжение и возвращают ясность",
+    "evidence_tier": "proven",
+    "source": "Balban et al., 2023 (Cell Reports Medicine, PMID 36630953)",
+    "template_id": "ab_intervention",
+    "status": "queued",
+    "notes": "Проба в шаблоне A/B: 3 мин база -> 5 мин двойной вдох + длинный выдох -> 3 мин замер."
+  },
+  {
+    "id": "hyp_microbreak_duration",
+    "title": "2-минутный подъём даёт короткую перезагрузку (~3–5 мин), а >10 мин отдыха без экрана держат фокус дольше",
+    "evidence_tier": "proven",
+    "source": "Albulescu et al., 2022 (PLOS ONE meta-analysis, N=2335, PMID 36044424)",
+    "template_id": "office_focus",
+    "status": "queued",
+    "notes": "Сравнение короткого подъёма с полноценной 12-минутной паузой на офисных блоках."
+  },
+  {
+    "id": "hyp_co2_office_clarity",
+    "title": "Рост CO₂ и тепла в закрытом кабинете сдвигает ЭЭГ и ускоряет накопление тумана",
+    "evidence_tier": "pilot",
+    "source": "Yang et al., 2026 (Ecotoxicology and Environmental Safety, PMID 41601028)",
+    "template_id": "ab_intervention",
+    "status": "queued",
+    "notes": "Сейчас проверяется проветриванием до/после; с приездом датчик CO₂ + YAMIR Hub привязывается к ppm CO₂."
+  }
+]

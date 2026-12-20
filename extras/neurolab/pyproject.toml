@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yamir-neurolab"
+version = "0.9.0"
+description = "YAMIR NeuroLab — optional local desktop companion studio for Muse S Athena (EEG, fNIRS, IMU) and N-of-1 experiments."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+keywords = ["eeg", "fnirs", "muse", "brainflow", "n-of-1", "local-first"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+muse = ["brainflow>=5.22.0"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+yamir-neurolab = "neurolab.server:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["neurolab*"]
+
+[tool.setuptools.package-data]
+neurolab = ["web/*", "experiments/*.json"]

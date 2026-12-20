@@ -1,0 +1,22 @@
+name: Check YAMIR
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python -BS -m unittest discover -s tests -v
+      - run: python -BS -m unittest discover -s tests -v
+        working-directory: packages/yamir-core
+      - run: docker compose config --quiet
+      - run: docker compose up --build --wait --wait-timeout 90
+      - run: curl --fail --silent http://127.0.0.1:18792/api/v1/health
+      - if: always()
+        run: docker compose down

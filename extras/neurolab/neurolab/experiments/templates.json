@@ -1,0 +1,29 @@
+[
+  {
+    "id": "office_focus",
+    "title": "Офисный фокус и переключения",
+    "mode": "office_focus",
+    "default_duration_min": 90,
+    "calibration_recommended": true,
+    "silent_alerts_only": true,
+    "description": "Тихая непрерывная запись часовыми сегментами во время сольной работы и переключений между чатами. Не отвлекает, сигналит только при обрыве связи или контакта."
+  },
+  {
+    "id": "dmn_incubation",
+    "title": "DMN · Инкубация мысли",
+    "mode": "dmn_incubation",
+    "default_duration_min": 20,
+    "calibration_recommended": true,
+    "silent_alerts_only": false,
+    "description": "Выбери 1 вопрос перед стартом. После 2-минутной калибровки откинься с закрытыми глазами: при устойчивом входе в альфа-тета покой локальный нейро-голос тихо подаст мысль."
+  },
+  {
+    "id": "ab_intervention",
+    "title": "A/B проверка рычага влияния",
+    "mode": "office_focus",
+    "default_duration_min": 15,
+    "calibration_recommended": true,
+    "silent_alerts_only": true,
+    "description": "Замер до воздействия (3–5 мин) → тег воздействия (кофе, проветривание, дыхание, перерыв, свет) → замер после (3–5 мин) для сравнения дельт."
+  }
+]

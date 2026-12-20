@@ -1,0 +1,10 @@
+YAMIR
+Copyright 2026 YAMIR contributors
+
+This distribution includes YAMIR Core, copyright (c) 2026 YAMIR Core Contributors.
+The component in packages/yamir-core retains the MIT license. Its copyright
+and permission notice are reproduced in packages/yamir-core/LICENSE.
+
+The Hub, command-line interface, demo, documentation and optional NeuroLab
+use the Apache License, Version 2.0. No third-party device SDK is bundled.
+YAMIR is intended for personal observation and research. See DISCLAIMER.md.

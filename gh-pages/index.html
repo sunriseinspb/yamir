@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="ru" data-theme="light" data-ink="mist" data-accent="cobalt">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#edf5f1">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ЯМИР">
+  <title>ЯМИР · Персональный хаб</title>
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<aside class="demo-strip" data-user-text="1">
+    <div class="wrap">
+      <strong><span lang="en">Demo · 35 days<small>Synthetic data</small></span><span lang="ru">Демо · 35 дней<small>Тестовые данные</small></span></strong>
+      <button id="demoTests" type="button"><span lang="en">Try a test</span><span lang="ru">Тесты</span></button>
+      <button id="demoEeg" type="button"><span lang="en">EEG simulator</span><span lang="ru">Симулятор ЭЭГ</span></button>
+      <button id="demoLanguage" type="button"><span lang="en">RU</span><span lang="ru">EN</span></button>
+      <button id="demoTheme" type="button" aria-label="Theme">◐</button>
+    </div>
+  </aside>
+
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <button id="brandHomeBtn" class="brand-btn" type="button" aria-label="ЯМИР · Сегодня">
+        <span id="brandMarkHost" class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-wordmark">ЯМИР</span>
+      </button>
+
+      <nav class="desktop-tabs" aria-label="Разделы ЯМИРа">
+        <button class="tab-btn is-active" data-tab="today" type="button">
+          <span class="tab-icon" data-icon="today" aria-hidden="true"></span>
+          <span>Сегодня</span>
+        </button>
+        <button class="tab-btn" data-tab="timeline" type="button">
+          <span class="tab-icon" data-icon="timeline" aria-hidden="true"></span>
+          <span>Линия</span>
+        </button>
+        <button class="tab-btn" data-tab="lab" type="button">
+          <span class="tab-icon" data-icon="lab" aria-hidden="true"></span>
+          <span>Лаборатория</span>
+          <span id="labTabBadge" class="tab-badge is-hidden">0</span>
+        </button>
+        <button class="tab-btn" data-tab="me" type="button">
+          <span class="tab-icon" data-icon="me" aria-hidden="true"></span>
+          <span>Я</span>
+          <span id="meTabBadge" class="tab-badge is-hidden">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-tools">
+        <button id="btnOpenReceivers" class="sources-btn" type="button" aria-label="Приёмщики и источники">
+          <span id="receiversBtnIcon" data-icon="receiver" aria-hidden="true"></span>
+          <span class="desktop-only">Приёмщики</span>
+        </button>
+        <button id="langToggleBtn" class="square-btn" type="button" aria-label="Language / Язык" title="Language / Язык">RU</button>
+        <button id="btnOpenLook" class="square-btn" type="button" aria-label="Знак и цвет" title="Знак и цвет">
+          <span data-icon="palette" aria-hidden="true"></span>
+        </button>
+        <button id="themeToggle" class="square-btn" type="button" aria-label="Переключить тему" title="Сменить тему">
+          <span id="themeToggleIcon" data-icon="moon" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="mainRegion" class="main-shell" tabindex="-1">
+    <div class="wrap">
+      <!-- Anti-Silent UI Activity Pulse Banner -->
+      <div id="activityPulseBanner" class="pulse-banner is-hidden" role="status" aria-live="polite">
+        <div class="pulse-banner-copy">
+          <span class="chip-pill is-brand" id="pulseBannerChip">Обновление</span>
+          <span id="pulseBannerText"></span>
+        </div>
+        <div class="pulse-banner-actions">
+          <button id="btnPulseOpen" class="link-btn is-accent" type="button">Открыть →</button>
+          <button id="btnPulseAck" class="link-btn is-dim" type="button">Понятно</button>
+        </div>
+      </div>
+
+      <!-- Global Red Flag Banner (highest priority clinical safety short-circuit) -->
+      <div id="redFlagBanner" class="red-flag-banner is-hidden" role="alert"></div>
+
+      <!-- Mobile Global Status Strips (Offline Outbox + Persistent Live SensorLab Session) -->
+      <button id="mobileOfflineBanner" class="mobile-status-strip is-hidden" type="button" aria-label="Офлайн и локальная очередь"></button>
+      <button id="mobileLiveSessionBanner" class="mobile-status-strip is-session is-hidden" type="button" aria-label="Вернуться в активный сеанс SensorLab"></button>
+
+      <!-- ==================== SCREEN 1: TODAY ==================== -->
+      <section id="view-today" class="view is-active" aria-label="Сегодня">
+        <div class="mobile-only mobile-screen-head">
+          <h1>Сегодня</h1>
+          <div class="mobile-head-actions">
+            <button id="btnMobileDayPicker" class="mobile-dateline-btn" type="button" aria-label="Выбрать день наблюдений">
+              <span id="mobileTodayDateText">Сегодня</span>
+              <span data-icon="down" aria-hidden="true"></span>
+            </button>
+            <button id="btnMobileSettingsToday" class="mobile-settings-btn" type="button" aria-label="Вид и настройки">
+              <span data-icon="options" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="today-ribbon">
+          <div class="dateline desktop-only">
+            <span data-icon="calendar" aria-hidden="true"></span>
+            <button id="btnPrevDay" class="date-step-btn" type="button" aria-label="Предыдущий день">‹</button>
+            <span id="todayHumanDate">Загрузка…</span>
+            <button id="btnNextDay" class="date-step-btn" type="button" aria-label="Следующий день">›</button>
+            <button id="btnJumpToday" class="link-btn is-accent is-hidden" type="button">Сегодня</button>
+            <button id="btnSunline" class="sunline-btn" type="button" aria-label="Солнце и погода">
+              <span data-icon="rise" aria-hidden="true"></span>
+              <span id="todaySunCaption">Солнце · —</span>
+            </button>
+          </div>
+
+          <button type="button" id="daylightWindow" class="daylight-window is-hidden"></button>
+          <details id="quickEntry" class="quick-entry">
+            <summary><span data-icon="plus" aria-hidden="true"></span>Отметка</summary>
+            <!-- Quick Observe Card -->
+            <section class="panel quick-card" aria-label="Быстрая отметка">
+              <div class="between">
+                <h2 class="quick-title"><span class="mobile-only quick-title-icon" data-icon="bolt" aria-hidden="true"></span><span class="desktop-only">Энергия сейчас</span><span class="mobile-only">Энергия сейчас</span></h2>
+                <button id="btnOpenJournal" class="square-btn" type="button" aria-label="Мои отметки" title="Мои отметки">
+                  <span data-icon="clock" aria-hidden="true"></span>
+                </button>
+              </div>
+
+              <div id="energyPills" class="energy-row" role="group" aria-label="Энергия от 1 до 5">
+                <button type="button" class="energy-btn" data-energy="1" aria-pressed="false" aria-label="Энергия 1 из 5"><span class="energy-bars" aria-hidden="true"><i class="is-on"></i><i></i><i></i><i></i><i></i></span><span class="energy-num">1</span></button>
+                <button type="button" class="energy-btn" data-energy="2" aria-pressed="false" aria-label="Энергия 2 из 5"><span class="energy-bars" aria-hidden="true"><i class="is-on"></i><i class="is-on"></i><i></i><i></i><i></i></span><span class="energy-num">2</span></button>
+                <button type="button" class="energy-btn" data-energy="3" aria-pressed="false" aria-label="Энергия 3 из 5"><span class="energy-bars" aria-hidden="true"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i></span><span class="energy-num">3</span></button>
+                <button type="button" class="energy-btn" data-energy="4" aria-pressed="false" aria-label="Энергия 4 из 5"><span class="energy-bars" aria-hidden="true"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i></span><span class="energy-num">4</span></button>
+                <button type="button" class="energy-btn" data-energy="5" aria-pressed="false" aria-label="Энергия 5 из 5"><span class="energy-bars" aria-hidden="true"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i></span><span class="energy-num">5</span></button>
+              </div>
+              <div id="fastTagsRow" class="fast-tags" aria-label="Быстрые теги в одно касание"></div>
+              <div class="quick-submit">
+                <input id="quickNote" type="text" class="text-input" maxlength="240" autocomplete="off" placeholder="Короткая заметка" aria-label="Короткая заметка">
+                <button id="btnSaveObserve" class="primary-btn" type="button" disabled>Сохранить</button>
+              </div>
+              <details class="quick-extra">
+                <summary>Место и подробности</summary>
+              <div id="quickLocationRow" class="location-chips" role="group" aria-label="Где ты сейчас"></div>
+                <button id="btnOpenContext" class="link-btn" type="button">
+                  <span id="contextBtnLabel">Контекст</span>
+                  <span data-icon="right" aria-hidden="true"></span>
+                </button>
+                <div id="lastNoteHost" class="desktop-only"></div>
+              </details>
+            </section>
+          </details>
+        </div>
+
+        <div class="day-stack">
+        <div class="intro">
+          <div class="scene">
+            <div class="scene-trio">
+              <button id="mobFocusStatBtn" class="mobile-only mobile-stat-btn" type="button" aria-label="Главный показатель"></button>
+              <div class="orbit-stage">
+                <svg id="orbitDialSvg" class="orbit-dial" viewBox="-200 -200 400 400" fill="none" aria-hidden="true"></svg>
+                <button id="sphereVoiceBtn" class="sphere-voice-trigger" type="button" aria-label="Слои дня">
+                  <canvas id="sphereCanvas" class="sphere-canvas" width="240" height="240" aria-hidden="true"></canvas>
+                </button>
+                <button id="btnToggleSphereLayers" class="orbctl is-layers desktop-only" type="button" aria-pressed="false" aria-label="Слои шара" title="Слои шара">
+                  <span data-icon="layers" aria-hidden="true"></span>
+                  <span class="desktop-only">Слои</span>
+                </button>
+                <button id="btnSphereVoiceMic" class="orbctl is-voice desktop-only" type="button" aria-label="Голосовая отметка" title="Голосовая отметка">
+                  <span data-icon="mic" aria-hidden="true"></span>
+                </button>
+              </div>
+              <button id="mobEnvStatBtn" class="mobile-only mobile-stat-btn is-env" type="button" aria-label="Среда и погода"></button>
+            </div>
+            <!-- DS-01.1: status & voice controls strictly BELOW sphere -->
+            <div class="sphere-below-bar">
+              <div id="sphereStatusLine" class="sphere-status-line" aria-live="polite">Загрузка состояния…</div>
+              <div class="mobile-only mobile-voicebar">
+                <button id="btnMobVoice" class="mob-speak-btn" type="button" aria-label="Голосовой диалог с ЯМИРом">
+                  <span data-icon="mic" aria-hidden="true"></span>
+                  <span>Голос</span>
+                </button>
+                <button id="btnMobLayers" class="mob-glass-btn" type="button" aria-label="Слои дня">
+                  <span data-icon="layers" aria-hidden="true"></span>
+                  <span>Слои</span>
+                </button>
+              </div>
+              <div id="sphereLayersPanel" class="sphere-layers-panel is-hidden" aria-live="polite"></div>
+              <div id="sphereVoiceReply" class="sphere-voice-reply is-hidden" aria-live="polite"></div>
+              <div class="sphere-voice-controls desktop-only">
+                <div class="sphere-voice-actions">
+                  <button id="btnOpenVoiceSheet" class="link-btn is-dim" type="button">Текстом / голос</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <section id="todayLeadSection" class="lead">
+            <div class="mobile-only mobile-signal-kicker">
+              <span class="mobile-signal-kicker-label">
+                <span data-icon="timeline" aria-hidden="true"></span>
+                <strong id="mobileSignalKickerText">Сигнал дня</strong>
+              </span>
+              <button id="btnMobileSignalMore" class="mobile-icon-btn" type="button" aria-label="Основание и другие действия">
+                <span data-icon="more" aria-hidden="true"></span>
+              </button>
+            </div>
+            <h1 id="todaySignalHeading">Собираем картину дня</h1>
+            <p id="todaySignalSubtitle">Проверяем датчики, сон и обстановку локально.</p>
+            <button id="btnOpenBasis" class="basis-btn desktop-only" type="button">
+              <span id="todayBasisLabel">Основание и прибор</span>
+              <span data-icon="right" aria-hidden="true"></span>
+            </button>
+            <div id="todaySignalReplyHost" class="signal-reply-box is-hidden" aria-live="polite"></div>
+          </section>
+
+          <section id="demoWeek" class="panel"></section>
+          <div id="todayReadingsRow" class="readings desktop-only" aria-label="Короткая сводка показателей"></div>
+        </div>
+
+        </div>
+        <div class="dashboard">
+          <div class="grid-2 focus-only">
+            <!-- Configurable Primary Focus Card (Desktop; on mobile represented by top-left Focus stat + sheet) -->
+            <div class="featured-wrap desktop-only">
+              <div id="todayFocusCardHost"></div>
+              <button id="btnTuneFocus" class="tune-btn" type="button" aria-label="Настроить главный показатель">
+                <span data-icon="options" aria-hidden="true"></span>
+                <span class="desktop-only">Настроить</span>
+              </button>
+            </div>
+
+
+
+          </div>
+
+          <!-- Morning Catch-up for Yesterday Evening (only visible when unmarked evening items exist) -->
+          <section id="yesterdayCatchupCard" class="panel catchup-card is-hidden" aria-label="Вчера вечером">
+            <div class="between">
+              <h2 class="catchup-title">Вчера · остались вопросы</h2>
+              <small id="yesterdayCatchupDate"></small>
+            </div>
+            <div id="yesterdayCatchupList" class="catchup-list"></div>
+          </section>
+
+          <!-- Tasks Row: Intakes + Active Hypothesis -->
+          <div class="tasks-grid">
+            <section class="taskbox" aria-label="Приёмы дня">
+              <div class="taskbox-head">
+                <button id="btnOpenCoursesSheet" class="link-btn" type="button">
+                  <span data-icon="pill" aria-hidden="true"></span>
+                  <span>Приёмы дня</span>
+                  <span class="desktop-only" data-icon="right" aria-hidden="true"></span>
+                </button>
+                <small id="todayIntakesBadge">0 из 0</small>
+              </div>
+              <div id="todayIntakesList" class="meds-row"></div>
+            </section>
+
+            <section class="taskbox" aria-label="Активный эксперимент">
+              <div class="taskbox-head">
+                <button id="btnGoLabFromToday" class="link-btn" type="button">
+                  <span data-icon="lab" aria-hidden="true"></span>
+                  <span>Активный эксперимент</span>
+                  <span class="desktop-only" data-icon="right" aria-hidden="true"></span>
+                </button>
+                <button id="btnTodayTrialBell" class="link-btn is-accent is-hidden" type="button" aria-label="Напоминание эксперимента">
+                  <span data-icon="bell" aria-hidden="true"></span>
+                  <span id="todayTrialBellText"></span>
+                </button>
+              </div>
+              <div id="todayTrialHost"></div>
+            </section>
+          </div>
+
+          <!-- Interactive Action Plan for Today / Tomorrow with per-step reminders -->
+          <section id="dayPlanCard" class="panel day-plan-card" aria-label="План шагов и наблюдений">
+            <div class="between day-plan-head">
+              <div class="day-plan-title-wrap">
+                <h2>План шагов и наблюдений</h2>
+                <small id="dayPlanMeta">0 выполнено</small>
+              </div>
+              <div class="day-plan-controls">
+                <div class="day-plan-seg" role="group" aria-label="День плана">
+                  <button id="btnPlanToday" type="button" class="choice-btn" aria-pressed="true">Сегодня</button>
+                  <button id="btnPlanTomorrow" type="button" class="choice-btn" aria-pressed="false">Завтра</button>
+                </div>
+                <button id="btnPlanAddStep" type="button" class="link-btn is-accent">+ Шаг</button>
+              </div>
+            </div>
+            <div id="dayPlanList" class="day-plan-list"></div>
+          </section>
+
+          <!-- 9-Channel Freshness Strip -->
+          <section class="channels-section" aria-label="Свежесть каналов">
+            <div class="between">
+              <button id="btnFreshnessReceivers" class="link-btn" type="button">
+                <span data-icon="receiver" aria-hidden="true"></span>
+                <span>Данные за день</span>
+                <span data-icon="right" aria-hidden="true"></span>
+              </button>
+              <small id="freshnessSummaryMeta">Загрузка…</small>
+            </div>
+            <div id="channelsRow" class="channel-row"></div>
+            <div id="todayBottomLinks" class="bottom-links desktop-only"></div>
+            <div id="mobileTodayFooterLinks" class="mobile-only mobile-today-links"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ==================== SCREEN 2: TIMELINE ==================== -->
+      <section id="view-timeline" class="view" aria-label="Линия">
+        <div id="timelineHeader" class="page-title"></div>
+        <div id="timelineToolbar"></div>
+        <div id="timelineContent"></div>
+      </section>
+
+      <!-- ==================== SCREEN 3: LAB ==================== -->
+      <section id="view-lab" class="view" aria-label="Лаборатория">
+        <div class="page-title">
+          <h1>Лаборатория</h1>
+          <div class="page-title-end">
+            <button id="btnLabLiveSession" class="link-btn is-accent is-hidden" type="button">Идёт сеанс SensorLab</button>
+            <button id="btnNewHypothesis" class="choice-btn desktop-only" type="button">+ Своя гипотеза</button>
+            <button id="btnMobileSettingsLab" class="mobile-only mobile-settings-btn" type="button" aria-label="Вид и настройки">
+              <span data-icon="options" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+        <nav id="labSubTabs" class="lab-tabs" aria-label="Разделы лаборатории"></nav>
+        <div id="labFeedback" class="form-feedback is-hidden" aria-live="polite"></div>
+        <div id="labMainHost"></div>
+        <!-- Persistent SensorLab Hardware Studio Host (kept mounted so live BLE/Muse stream never drops) -->
+        <div id="labSensorHost" class="is-hidden"></div>
+      </section>
+
+      <!-- ==================== SCREEN 4: ME ==================== -->
+      <section id="view-me" class="view" aria-label="Я">
+        <div class="page-title">
+          <div class="mobile-title-row">
+            <h1>Я</h1>
+            <button id="btnMobileSettingsMe" class="mobile-only mobile-settings-btn" type="button" aria-label="Вид и настройки">
+              <span data-icon="options" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div id="meLayerSegment" class="segment" role="group" aria-label="Слой профиля">
+            <button type="button" data-me-layer="overview" aria-pressed="true">Обзор</button>
+            <button type="button" data-me-layer="health" aria-pressed="false">Здоровье</button>
+            <button type="button" data-me-layer="system" aria-pressed="false">Источники и обмен</button>
+            <button type="button" data-me-layer="settings" aria-pressed="false">Настройки</button>
+          </div>
+          <div class="page-title-end desktop-only">
+            <button id="btnOpenLabWizard" class="choice-btn" type="button">+ Загрузить анализы</button>
+          </div>
+        </div>
+        <div id="meRedFlagBanner" class="red-flag-banner is-hidden" role="alert"></div>
+        <div id="meFeedback" class="form-feedback is-hidden" aria-live="polite"></div>
+        <div id="meHealthHost"></div>
+        <div id="meSystemHost" class="is-hidden"></div>
+      </section>
+
+      <footer class="disclaimer-footer">
+        ЯМИР не является медицинским диагнозом, лечением или назначением · 100% локально на вашем узле · Отсутствие данных ≠ 0
+      </footer>
+    </div>
+  </main>
+
+  <nav class="mobile-nav" aria-label="Мобильная навигация">
+    <button class="tab-btn is-active" data-tab="today" type="button">
+      <span class="tab-icon" data-icon="today" aria-hidden="true"></span>
+      <span>Сегодня</span>
+    </button>
+    <button class="tab-btn" data-tab="timeline" type="button">
+      <span class="tab-icon" data-icon="timeline" aria-hidden="true"></span>
+      <span>Линия</span>
+    </button>
+    <button class="tab-btn" data-tab="lab" type="button">
+      <span class="tab-icon" data-icon="lab" aria-hidden="true"></span>
+      <span>Лаборатория</span>
+      <span id="mobileLabTabBadge" class="mob-tab-badge is-hidden">0</span>
+    </button>
+    <button class="tab-btn" data-tab="me" type="button">
+      <span class="tab-icon" data-icon="me" aria-hidden="true"></span>
+      <span>Я</span>
+      <span id="mobileMeTabBadge" class="mob-tab-badge is-hidden">0</span>
+    </button>
+  </nav>
+
+  <!-- Slide-over Inspector Drawer -->
+  <div id="sheetLayer" class="sheet-layer" aria-hidden="true"></div>
+
+  <!-- Toast -->
+  <div id="noticeToast" class="notice-toast" role="status" aria-live="polite"></div>
+
+  <script src="./living-sphere.js" defer></script>
+  <script src="./snapshot.js" defer></script>
+  <script src="./i18n.js" defer></script>
+  
+  <script src="./app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "YAMIR · Personal Observatory",
+  "short_name": "YAMIR",
+  "description": "Local-first 24/7 personal physiology, environment & N-of-1 research observatory (EN / RU).",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#EDF5F1",
+  "theme_color": "#17644F",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
