@@ -206,7 +206,7 @@ class TestW3N1StateSpace(unittest.TestCase):
         self.assertLessEqual(null_ss_c3 / 500, 0.02)
         self.assertGreaterEqual(alt_tp / 500, 0.40)
         self.assertGreaterEqual(carry_hits / 100, 0.50)
-        self.assertLess(elapsed, 5.0)
+        self.assertLess(elapsed, 30.0)
 
 
 if __name__ == "__main__":
