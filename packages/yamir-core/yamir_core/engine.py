@@ -560,7 +560,11 @@ def get_demo_today_snapshot(
                 }
             )
             continue
-        primary_src = min(src_map.keys(), key=lambda s: (_source_rank(s), s))
+        primary_src = (
+            base["source_id"]
+            if base["status"] == "eligible" and base["source_id"] in src_map
+            else min(src_map.keys(), key=lambda s: (_source_rank(s), s))
+        )
         val = src_map[primary_src]
         secondary = {s: v for s, v in sorted(src_map.items()) if s != primary_src}
         if base["status"] != "eligible":
@@ -588,7 +592,11 @@ def get_demo_today_snapshot(
     slp_base = baselines["sleep_duration_minutes"]
     corridor_h = (max(3.0, min(12.0, slp_base["p10"] / 60.0)), max(3.0, min(12.0, slp_base["p90"] / 60.0))) if slp_base["status"] == "eligible" and slp_base["p10"] and slp_base["p90"] else (6.0, 8.5)
     all_srcs = {s for sm in recent_sleep.values() for s in sm}
-    slp_src = slp_base["source_id"] or (min(all_srcs, key=lambda s: (_source_rank(s), s)) if all_srcs else None)
+    slp_src = (
+        slp_base["source_id"]
+        if slp_base["source_id"] in all_srcs
+        else (min(all_srcs, key=lambda s: (_source_rank(s), s)) if all_srcs else None)
+    )
     sleep_end_assumed = 7.0
     sleep_eps: list[dict[str, Any]] = []
     for off in range(6, -1, -1):

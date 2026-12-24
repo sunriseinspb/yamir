@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import math
 from pathlib import Path
 import tempfile
+import time
 import unittest
 
 from yamir_core import (
@@ -20,7 +21,7 @@ from yamir_core import (
     simulate_borbely_sleep_pressure,
     simulate_fjk99_circadian,
 )
-from yamir_core.biophysics import _caff_single
+from yamir_core.biophysics import _caff_single, _step_exp
 
 _FORBIDDEN_NOCEBO_KEYS = {"readiness_score", "fatigue_pct", "recovery_score", "bad_day_warning"}
 
@@ -279,6 +280,46 @@ class TestW2Biophysics(unittest.TestCase):
             self.assertIsNone(sp_gap["days"][-1]["s_bed"])
             self.assertGreater(sp_gap["s_max"], sp_gap["s_min"])
             _assert_no_nocebo(self, gap_snap["biophysics"])
+
+    def test_step_exp_closed_form_equivalence(self) -> None:
+        def _ref_step_exp(s: float, duration_h: float, dt_h: float, tau: float, *, wake: bool) -> float:
+            rem = max(0.0, duration_h)
+            while rem > 1e-12:
+                step = dt_h if rem > dt_h else rem
+                d = math.exp(-step / tau)
+                s = (1.0 - (1.0 - s) * d) if wake else (s * d)
+                rem -= step
+            return 0.0 if s < 0.0 else (1.0 if s > 1.0 else s)
+
+        for wake, tau in ((False, 2.2), (False, 4.2), (True, 18.2), (True, 26.0)):
+            for s in (0.0, 0.2, 0.5, 0.85, 1.0):
+                for duration_h in (-1.0, 0.0, 1e-13, 0.25, 4.2, 7.5, 16.5, 24.0):
+                    for dt_h in (1.0 / 60.0, 5.0 / 60.0, 15.0 / 60.0):
+                        got = _step_exp(s, duration_h, dt_h, tau, wake=wake)
+                        ref = _ref_step_exp(s, duration_h, dt_h, tau, wake=wake)
+                        self.assertLess(
+                            abs(got - ref),
+                            1e-12,
+                            f"mismatch for wake={wake}, tau={tau}, s={s}, dur={duration_h}, dt_h={dt_h}: {got} vs {ref}",
+                        )
+
+    def test_borbely_365d_speed_sanity(self) -> None:
+        anchor = date(2026, 12, 7)
+        durs = [7.5, 6.2, 8.8, 5.8, 8.2, 7.0, 9.0]
+        eps = [
+            {
+                "date": (anchor - timedelta(days=364 - i)).isoformat(),
+                "sleep_start_hour": (7.0 - durs[i % len(durs)]) % 24.0,
+                "sleep_end_hour": 7.0,
+                "status": "missing" if i % 30 == 15 else "observed",
+            }
+            for i in range(365)
+        ]
+        t0 = time.perf_counter()
+        res = simulate_borbely_sleep_pressure(eps, dt_minutes=5.0, s0=0.20)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertEqual(len(res["days"]), 365)
+        self.assertLess(elapsed_ms, 500.0)
 
 
 if __name__ == "__main__":

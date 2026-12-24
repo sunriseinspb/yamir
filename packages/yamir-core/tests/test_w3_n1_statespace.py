@@ -176,6 +176,96 @@ class TestW3N1StateSpace(unittest.TestCase):
         self.assertIn("2026-12-03", msk_out["date_to_episode_id"])
         _assert_no_nocebo(self, out)
 
+    def test_loo_sparse_and_unscored_episode_guards(self) -> None:
+        start = date(2026, 12, 1)
+        # 3 scored cases on days 0..2 and 1 scored case on day 60, no synoptic_episode_id.
+        # Only 1 non-empty 3-day block leaves >= 2 scored observations when dropped -> must be None, not True / C3.
+        sparse_cases = [
+            {"case_date": (start + timedelta(days=0)).isoformat(), "planned_arm": "action", "execution_status": "performed", "outcome_score": 5.0},
+            {"case_date": (start + timedelta(days=1)).isoformat(), "planned_arm": "comparison", "execution_status": "performed", "outcome_score": 1.0},
+            {"case_date": (start + timedelta(days=2)).isoformat(), "planned_arm": "action", "execution_status": "performed", "outcome_score": 5.0},
+            {"case_date": (start + timedelta(days=60)).isoformat(), "planned_arm": "comparison", "execution_status": "performed", "outcome_score": 1.0},
+        ]
+        res_sparse = evaluate_n1_statespace(sparse_cases, min_eligible_cases=4)
+        self.assertIsNone(res_sparse["leave_one_episode_out_stable"])
+        self.assertNotEqual(res_sparse["personal_evidence_level"], "C3")
+
+        # Two synoptic_episode_id groups where one contains only skipped/unscored days -> must be None.
+        ep_cases = [
+            {"case_date": (start + timedelta(days=0)).isoformat(), "planned_arm": "action", "execution_status": "performed", "outcome_score": 4.8, "synoptic_episode_id": "syn-drop-001"},
+            {"case_date": (start + timedelta(days=1)).isoformat(), "planned_arm": "comparison", "execution_status": "performed", "outcome_score": 2.0, "synoptic_episode_id": "syn-drop-001"},
+            {"case_date": (start + timedelta(days=2)).isoformat(), "planned_arm": "action", "execution_status": "performed", "outcome_score": 4.9, "synoptic_episode_id": "syn-drop-001"},
+            {"case_date": (start + timedelta(days=3)).isoformat(), "planned_arm": "comparison", "execution_status": "performed", "outcome_score": 1.9, "synoptic_episode_id": "syn-drop-001"},
+            {"case_date": (start + timedelta(days=4)).isoformat(), "planned_arm": "action", "execution_status": "skipped", "outcome_score": None, "synoptic_episode_id": "syn-rise-001"},
+            {"case_date": (start + timedelta(days=5)).isoformat(), "planned_arm": "comparison", "execution_status": "planned", "outcome_score": None, "synoptic_episode_id": "syn-rise-001"},
+        ]
+        res_ep = evaluate_n1_statespace(ep_cases, min_eligible_cases=4)
+        self.assertIsNone(res_ep["leave_one_episode_out_stable"])
+        self.assertNotEqual(res_ep["personal_evidence_level"], "C3")
+
+    def test_synoptic_clustering_two_pointer_parity_and_speed(self) -> None:
+        t0 = datetime(2026, 11, 1, 0, 0, tzinfo=timezone.utc)
+        n_pts = 30 * 24 * 12  # 30 days at 5-minute intervals = 8,640 points
+        recs = [
+            {
+                "observed_at": (t0 + timedelta(minutes=5 * k)).isoformat().replace("+00:00", "Z"),
+                "pressure_hpa": round(1013.0 + 10.0 * math.sin(2.0 * math.pi * k / 576.0) - 6.0 * math.cos(2.0 * math.pi * k / 1440.0), 3),
+            }
+            for k in range(n_pts)
+        ]
+
+        # Brute-force reference matching the original trailing-26h scan semantics.
+        pts = sorted(
+            (datetime.fromisoformat(r["observed_at"].replace("Z", "+00:00")), float(r["pressure_hpa"]), datetime.fromisoformat(r["observed_at"].replace("Z", "+00:00")).date().isoformat())
+            for r in recs
+        )
+        ref_date_to_delta: dict[str, float] = {}
+        ref_flagged: list[tuple[datetime, str, float, str]] = []
+        left = 0
+        for i, (dt, hpa, d_iso) in enumerate(pts):
+            while left < i and (dt - pts[left][0]).total_seconds() > 93600.0:
+                left += 1
+            best_delta, best_err = None, float("inf")
+            for j in range(left, i):
+                age_s = (dt - pts[j][0]).total_seconds()
+                if 79200.0 <= age_s <= 93600.0 and (err := abs(age_s - 86400.0)) < best_err:
+                    best_err, best_delta = err, hpa - pts[j][1]
+            if best_delta is None:
+                continue
+            if d_iso not in ref_date_to_delta or abs(best_delta) > abs(ref_date_to_delta[d_iso]):
+                ref_date_to_delta[d_iso] = round(best_delta, 2)
+            if best_delta <= -6.0:
+                ref_flagged.append((dt, "drop", best_delta, d_iso))
+            elif best_delta >= 6.0:
+                ref_flagged.append((dt, "rise", best_delta, d_iso))
+        ref_eps: list[dict] = []
+        ref_date_to_ep: dict[str, str] = {}
+        cur = None
+        last_dt = None
+        for dt, direction, delta, d_iso in ref_flagged:
+            if cur and last_dt and cur["direction"] == direction and (dt - last_dt).total_seconds() < 36.0 * 3600.0:
+                cur["end_at"] = dt.isoformat(); cur["point_count"] += 1
+                if abs(delta) > abs(cur["peak_delta_24h"]): cur["peak_delta_24h"] = delta
+                if d_iso not in cur["dates"]: cur["dates"].append(d_iso)
+            else:
+                cur = {"episode_id": f"syn-{direction}-{len(ref_eps) + 1:03d}", "direction": direction, "start_at": dt.isoformat(), "end_at": dt.isoformat(), "peak_delta_24h": delta, "dates": [d_iso], "point_count": 1}
+                ref_eps.append(cur)
+            last_dt = dt
+        for ep in ref_eps:
+            ep["dates"] = sorted(ep["dates"]); ep["peak_delta_24h"] = round(ep["peak_delta_24h"], 2)
+            for d_iso in ep["dates"]: ref_date_to_ep[d_iso] = ep["episode_id"]
+
+        t_start = time.perf_counter()
+        out = cluster_synoptic_episodes(recs)
+        elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+        print(f"\nSynoptic 8640-pt clustering elapsed={elapsed_ms:.2f}ms episodes={out['episode_count']}")
+
+        self.assertEqual(out["episodes"], ref_eps)
+        self.assertEqual(out["date_to_episode_id"], ref_date_to_ep)
+        self.assertEqual(out["date_to_delta_24h"], ref_date_to_delta)
+        self.assertGreater(out["episode_count"], 0)
+        self.assertLess(elapsed_ms, 5000.0)
+
     def test_exp3_monte_carlo_calibration(self) -> None:
         rng = random.Random(20261220)
         t0 = time.perf_counter()

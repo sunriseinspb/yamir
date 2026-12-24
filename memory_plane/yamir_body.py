@@ -728,6 +728,26 @@ def _build_unit_converter(spec: LabMarkerSpec | None, clean_unit: str) -> Callab
     )
 
 
+_CYRILLIC_TO_ASCII: dict[str, str] = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh",
+    "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n",
+    "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f",
+    "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch", "ъ": "", "ы": "y",
+    "ь": "", "э": "e", "ю": "yu", "я": "ya",
+}
+
+
+def _build_unlisted_marker_key(raw_marker: str, *, fallback_prefix: str) -> str:
+    """Build a collision-free ASCII marker_key for markers outside LAB_MARKER_SPECS."""
+    norm = " ".join(raw_marker.strip().lower().split()).replace("ё", "е")
+    if all(ord(c) <= 127 for c in norm):
+        return re.sub(r"[^a-z0-9_]+", "_", norm).strip("_")[:48] or fallback_prefix
+    translit = "".join(_CYRILLIC_TO_ASCII.get(ch, ch) for ch in norm)
+    prefix = re.sub(r"[^a-z0-9_]+", "_", translit).strip("_")[:36].strip("_") or fallback_prefix
+    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:8]
+    return f"{prefix}_{digest}"
+
+
 def normalize_lab_measurement(
     raw_marker: str,
     value: float,
@@ -743,7 +763,7 @@ def normalize_lab_measurement(
     clean_unit = _validate_clean_unit(unit)
     spec = resolve_lab_marker_spec(raw_marker)
     if spec is None:
-        slug = re.sub(r"[^a-z0-9_]+", "_", raw_marker.strip().lower()).strip("_")[:48] or "custom_marker"
+        slug = _build_unlisted_marker_key(raw_marker, fallback_prefix="custom_marker")
         return slug, raw_marker.strip()[:80], round(num, 3), clean_unit or "unit", None
 
     convert = _build_unit_converter(spec, clean_unit)
@@ -1126,8 +1146,7 @@ def log_lab_result(
         }
 
     if clean_qual is not None:
-        slug = re.sub(r"[^a-z0-9_]+", "_", clean_marker.lower()).strip("_")[:48] or "qual_marker"
-        marker_key = slug
+        marker_key = _build_unlisted_marker_key(clean_marker, fallback_prefix="qual_marker")
         display_ru = clean_marker[:80]
         canon_val = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)) else 0.0
         canon_unit = clean_unit or "qualitative"
@@ -2844,6 +2863,13 @@ def evaluate_circadian_profile(
     cutoff_utc: str | None = None,
 ) -> dict[str, Any]:
     """Build cautious C2 behavioral circadian windows using source-separated, cutoff-safe recent sleep."""
+    if (
+        typical_wake_hour is None
+        or isinstance(typical_wake_hour, bool)
+        or not isinstance(typical_wake_hour, (int, float))
+        or not math.isfinite(float(typical_wake_hour))
+    ):
+        raise ValidationError("typical_wake_hour must be a finite number")
     win_start = (ref_date - timedelta(days=13)).isoformat()
     win_end = ref_date.isoformat()
     cutoff_dt = _resolve_cutoff_dt(ref_date, cutoff_utc)

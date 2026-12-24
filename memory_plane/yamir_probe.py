@@ -10,7 +10,8 @@ Read-only over existing health SQLite stores (``mode=ro`` / ``immutable=1``), st
 
 from __future__ import annotations
 
-from collections import defaultdict
+from bisect import bisect_left, insort
+from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
@@ -604,14 +605,27 @@ def detect_sustained_hr_episodes(
     ]
 
     elevated: list[tuple[datetime, float, float]] = []
-    for idx, (dt, bpm) in enumerate(points):
-        start = max(0, idx - 60)
-        prev_vals = [val for _, val in points[start:idx]]
-        if len(prev_vals) < 20:
+    win: deque[tuple[datetime, float]] = deque()
+    win_sorted: list[float] = []
+    cutoff_delta = timedelta(minutes=60)
+    for dt, bpm in points:
+        cutoff = dt - cutoff_delta
+        while win and win[0][0] < cutoff:
+            _, old_bpm = win.popleft()
+            del win_sorted[bisect_left(win_sorted, old_bpm)]
+        if len(win) < 20:
+            win.append((dt, bpm))
+            insort(win_sorted, bpm)
             continue
-        baseline = float(median(prev_vals))
+        mid = len(win_sorted) // 2
+        if len(win_sorted) % 2 == 1:
+            baseline = float(win_sorted[mid])
+        else:
+            baseline = (win_sorted[mid - 1] + win_sorted[mid]) / 2.0
         if bpm >= MIN_ABSOLUTE_BPM and (bpm - baseline) >= MIN_EXCESS_BPM:
             elevated.append((dt, bpm, baseline))
+        win.append((dt, bpm))
+        insort(win_sorted, bpm)
 
     if not elevated:
         return []
@@ -730,24 +744,27 @@ def detect_nocturnal_hr_fragmentation(
     target_date: str,
 ) -> dict[str, Any]:
     """Detect nocturnal wake-like HR bursts (00:00..04:59 local) that flat sleep_duration may mask."""
-    night_pts: list[tuple[datetime, float]] = []
+    per_minute: dict[datetime, list[float]] = defaultdict(list)
     for day_str, dt, bpm in hr_minutes:
         if day_str != target_date:
             continue
         if 0 <= dt.hour < 5:
-            night_pts.append((dt.replace(second=0, microsecond=0), float(bpm)))
-    if len(night_pts) < 120:
+            minute_dt = dt.replace(second=0, microsecond=0)
+            per_minute[minute_dt].append(float(bpm))
+    if len(per_minute) < 120:
         return {
             "available": False,
             "fragmented": False,
-            "night_minutes": len(night_pts),
+            "night_minutes": len(per_minute),
             "elevated_minutes": 0,
             "peak_bpm": None,
             "night_median_bpm": None,
             "wake_window_ru": None,
             "summary_ru": None,
         }
-    night_pts.sort(key=lambda x: x[0])
+    night_pts: list[tuple[datetime, float]] = [
+        (minute_dt, float(median(vals))) for minute_dt, vals in sorted(per_minute.items())
+    ]
     vals = [v for _, v in night_pts]
     n_med = float(median(vals))
     thresh = max(72.0, n_med + 14.0)
@@ -1093,15 +1110,16 @@ def evaluate_yamir_signal(
         if d_muse is not None:
             muse_age_days = max(0, (ref_date - d_muse).days)
             muse_status = "fresh" if muse_age_days <= _fresh_day_threshold(float(fresh_hours)) else "stale"
-    muse_durs = [val for vals in merged_daily["muse_duration"].values() for val in vals]
-    muse_covs = merged_daily["muse_coverage"].get(muse_latest, [])
-    muse_opts = [val for vals in merged_daily["muse_optics"].values() for val in vals]
+    sessions_in_window = sum(len(vals) for vals in merged_daily["muse_duration"].values())
+    muse_durs = merged_daily["muse_duration"].get(muse_latest, []) if muse_latest else []
+    muse_covs = merged_daily["muse_coverage"].get(muse_latest, []) if muse_latest else []
+    muse_opts = merged_daily["muse_optics"].get(muse_latest, []) if muse_latest else []
     summaries["muse"] = {
         "family": "muse",
         "status": muse_status,
         "latest_date": muse_latest,
         "age_days": muse_age_days,
-        "sessions_in_window": len(muse_durs),
+        "sessions_in_window": sessions_in_window,
         "latest_session_duration_sec": round(muse_durs[-1], 1) if muse_durs else None,
         "latest_eeg_coverage_pct": round(muse_covs[-1], 1) if muse_covs else None,
         "latest_optics_samples": int(muse_opts[-1]) if muse_opts else 0,

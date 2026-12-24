@@ -43,12 +43,12 @@ DEFAULT_BIOPHYSICS_PARAMS = BiophysicsParams()
 
 
 def _step_exp(s: float, duration_h: float, dt_h: float, tau: float, *, wake: bool) -> float:
-    rem = max(0.0, duration_h)
-    while rem > 1e-12:
-        step = dt_h if rem > dt_h else rem
-        d = math.exp(-step / tau)
-        s = (1.0 - (1.0 - s) * d) if wake else (s * d)
-        rem -= step
+    del dt_h
+    dur = max(0.0, duration_h)
+    if dur <= 1e-12:
+        return _clamp(s, 0.0, 1.0)
+    d = math.exp(-dur / tau)
+    s = (1.0 - (1.0 - s) * d) if wake else (s * d)
     return _clamp(s, 0.0, 1.0)
 
 

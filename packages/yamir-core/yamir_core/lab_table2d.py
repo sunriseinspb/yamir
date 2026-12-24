@@ -27,7 +27,7 @@ _DATE_ROLE_RES = (
 )
 _HEADER_ROLE_RES = (
     ("COL_REF_RANGE", r"референс|интервал|норм|reference|\bref\b"),
-    ("COL_RESULT_PREVIOUS", r"предыдущ|динамик|истори|прошл|previous|prior|\bprev\b"),
+    ("COL_RESULT_PREVIOUS", r"предыдущ|динамик|истори|прошл|previous|prior|\bprev\b|\bпред\.?(?=\s|$)"),
     ("COL_ANALYTE_NAME", r"исследован|показател|наименован|параметр|analyte"),
     ("COL_UNIT", r"\bед\.?\b|изм|единиц|\bunit"),
     ("COL_FLAG", r"флаг|отклон|flag"),
@@ -139,11 +139,28 @@ def _cluster_rows(words: Sequence[dict[str, Any]], y_tol: float = 5.0) -> list[d
     return rows
 
 
+def _header_roles(text: str) -> list[str]:
+    norm = text.lower().replace("ё", "е")
+    return [rl for rl, pat in _HEADER_ROLE_RES if re.search(pat, norm)]
+
+
 def _build_columns(row_words: Sequence[dict[str, Any]], max_x: float) -> dict[str, tuple[float, float]] | None:
     cells: list[dict[str, Any]] = []
     for w in row_words:
-        w_is_role = any(re.search(pat, w["text"].lower().replace("ё", "е")) for _, pat in _HEADER_ROLE_RES)
-        if cells and (w["x0"] - cells[-1]["x1"]) <= 12.0 and not w_is_role and not _extract_dates(w["text"]) and not _extract_dates(cells[-1]["text"]):
+        w_roles = _header_roles(w["text"])
+        w_is_role = bool(w_roles)
+        prev_roles = _header_roles(cells[-1]["text"]) if cells else []
+        merge_prev_result = (
+            bool(cells)
+            and (w["x0"] - cells[-1]["x1"]) <= 16.0
+            and not _extract_dates(w["text"])
+            and not _extract_dates(cells[-1]["text"])
+            and prev_roles == ["COL_RESULT_PREVIOUS"]
+            and w_roles == ["COL_RESULT_CURRENT"]
+        )
+        if merge_prev_result or (
+            cells and (w["x0"] - cells[-1]["x1"]) <= 12.0 and not w_is_role and not _extract_dates(w["text"]) and not _extract_dates(cells[-1]["text"])
+        ):
             c = cells[-1]; c["text"] += f" {w['text']}"; c["x1"] = max(c["x1"], w["x1"]); c["cx"] = (c["x0"] + c["x1"]) * 0.5
         else:
             cells.append({"text": w["text"], "x0": w["x0"], "x1": w["x1"], "cx": (w["x0"] + w["x1"]) * 0.5})
@@ -169,6 +186,8 @@ def _build_columns(row_words: Sequence[dict[str, Any]], max_x: float) -> dict[st
     elif dup_cur >= 2 and "COL_RESULT_PREVIOUS" not in used:
         return None  # Fail closed on ambiguous duplicate result columns without >=2 distinct dates.
     if len(assigned) < 2: return None
+    if not any(r in ("COL_ANALYTE_NAME", "COL_UNIT", "COL_REF_RANGE") for r, _ in assigned):
+        return None
     assigned.sort(key=lambda item: item[1]["cx"])
     bounds = [0.0] + [round((assigned[i][1]["x1"] + assigned[i + 1][1]["x0"]) * 0.5 if assigned[i + 1][1]["x0"] >= assigned[i][1]["x1"]
                              else (assigned[i][1]["cx"] + assigned[i + 1][1]["cx"]) * 0.5, 2) for i in range(len(assigned) - 1)] + [round(max(max_x + 10.0, assigned[-1][1]["x1"] + 100.0), 2)]
@@ -232,12 +251,14 @@ def parse_lab_table_2d(words: Sequence[Mapping[str, Any]], *, marker_specs: Mapp
         max_x, prows = max(w["x1"] for w in pwords), _cluster_rows(pwords)
         hdr_idx, page_cols = next(((i, c) for i, r in enumerate(prows) if (c := _build_columns(r["words"], max_x)) is not None), (None, None))
         if page_cols is not None:
-            columns_detected = columns_detected or page_cols
-            header_dates_rows = prows[:hdr_idx] if page_num == min(by_page) else header_dates_rows
+            if not columns_detected:
+                header_dates_rows.extend(prows[:hdr_idx])
+                columns_detected = page_cols
             data_rows = prows[hdr_idx + 1 :]
         elif columns_detected:
             page_cols, data_rows = columns_detected, prows
         else:
+            header_dates_rows.extend(prows)
             continue
         pending_prefix: dict[str, Any] | None = None
         for r in data_rows:
@@ -254,7 +275,12 @@ def parse_lab_table_2d(words: Sequence[Mapping[str, Any]], *, marker_specs: Mapp
             analyte_txt = " ".join(buckets.get("COL_ANALYTE_NAME", [])).strip()
             if analyte_txt and not {k for k, v in buckets.items() if k != "COL_ANALYTE_NAME" and v}:
                 prev = rows_out[-1] if rows_out and rows_out[-1]["bbox"]["page"] == page_num else None
-                if prev is not None and 0.0 <= (bbox["y0"] - prev["bbox"]["y1"]) <= 16.0:
+                if pending_prefix is not None and 0.0 <= (bbox["y0"] - pending_prefix["bbox"]["y1"]) <= 16.0:
+                    pending_prefix = {
+                        "text": f"{pending_prefix['text']} {analyte_txt}".strip(),
+                        "bbox": _union_bbox(pending_prefix["bbox"], bbox),
+                    }
+                elif prev is not None and 0.0 <= (bbox["y0"] - prev["bbox"]["y1"]) <= 16.0:
                     prev["raw_name"] = f"{prev['raw_name']} {analyte_txt}".strip()
                     prev["bbox"] = _union_bbox(prev["bbox"], bbox)
                     prev["loinc_code"] = _match_loinc(prev["raw_name"], aliases) or prev["loinc_code"]

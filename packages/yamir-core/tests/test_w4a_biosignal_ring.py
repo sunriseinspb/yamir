@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import math, os, stat, sys, tempfile, unittest
+import json, math, os, stat, struct, sys, tempfile, unittest
 from pathlib import Path
 
 from yamir_core import (  # noqa: E402
@@ -28,6 +28,46 @@ def _assert_no_nocebo(obj: object) -> None:
 
 def _make_wave(n: int, ch: int, amp: float, off: float = 0.0) -> list[list[float]]:
     return [[round(off + amp * math.sin(2.0 * math.pi * (c + 1) * i / n), 4) for c in range(ch)] for i in range(n)]
+
+
+def _decode_edfd_records(edf_path: Path) -> tuple[list[dict[str, list[float]]], list[list[dict[str, object]]]]:
+    data = edf_path.read_bytes()
+    hdr_bytes = int(data[184:192].decode("ascii").strip())
+    num_records = int(data[236:244].decode("ascii").strip())
+    ns = int(data[252:256].decode("ascii").strip())
+    off = 256
+    labels = [data[off + i * 16 : off + (i + 1) * 16].decode("ascii").strip() for i in range(ns)]; off += 104 * ns
+    pmins = [float(data[off + i * 8 : off + (i + 1) * 8].decode("ascii").strip()) for i in range(ns)]; off += 8 * ns
+    pmaxs = [float(data[off + i * 8 : off + (i + 1) * 8].decode("ascii").strip()) for i in range(ns)]; off += 8 * ns
+    dmins = [int(data[off + i * 8 : off + (i + 1) * 8].decode("ascii").strip()) for i in range(ns)]; off += 8 * ns
+    dmaxs = [int(data[off + i * 8 : off + (i + 1) * 8].decode("ascii").strip()) for i in range(ns)]; off += 88 * ns
+    sprs = [int(data[off + i * 8 : off + (i + 1) * 8].decode("ascii").strip()) for i in range(ns)]
+    records: list[dict[str, list[float]]] = []
+    rec_anns: list[list[dict[str, object]]] = []
+    pos = hdr_bytes
+    for _ in range(num_records):
+        rec_vals: dict[str, list[float]] = {}
+        anns_here: list[dict[str, object]] = []
+        for s_idx in range(ns):
+            nb = sprs[s_idx] * 2
+            chunk, pos = data[pos : pos + nb], pos + nb
+            if labels[s_idx] == "EDF Annotations":
+                for tal in chunk.split(b"\x00"):
+                    parts = tal.split(b"\x14") if tal else []
+                    on_s = parts[0].split(b"\x15", 1)[0].decode("ascii", errors="ignore") if parts else ""
+                    if not on_s or on_s[0] not in "+-":
+                        continue
+                    ov = float(on_s)
+                    for lb in parts[1:]:
+                        if lb:
+                            anns_here.append({"onset_sec": ov, "label": lb.decode("utf-8", errors="replace")})
+            else:
+                digs = struct.unpack(f"<{sprs[s_idx]}h", chunk)
+                denom = float(dmaxs[s_idx] - dmins[s_idx])
+                rec_vals[labels[s_idx]] = [pmins[s_idx] + (d - dmins[s_idx]) * (pmaxs[s_idx] - pmins[s_idx]) / denom for d in digs]
+        records.append(rec_vals)
+        rec_anns.append(anns_here)
+    return records, rec_anns
 
 
 class TestW4aBiosignalRing(unittest.TestCase):
@@ -222,6 +262,106 @@ class TestW4aBiosignalRing(unittest.TestCase):
             out_big = Path(td) / "out_big.edf"
             export_session_edfd(store, "edfd-big", out_big)
             self.assertEqual(parse_edfd_header_and_tal(out_big)["num_records"], 1)
+
+    def test_imu_52hz_multisecond_no_drop_or_tail_pad(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="yamir_w4a_") as td:
+            store = HotRingStore(Path(td) / "ring", prefer_parquet=False)
+            t0 = 1_764_626_400_000_000_000
+            store.create_session("imu-52hz", preset="p1021", started_at_utc="2026-12-01T22:00:00Z")
+            imu_rows = [[round(i * 0.01, 4), round(-i * 0.01, 4), 1.0, 0.0, 0.0, 0.0] for i in range(104)]
+            store.append_segment("imu-52hz", stream="imu", samples=imu_rows, utc_ns_start=t0, hw_packet_seq_start=0)
+
+            segs = store.read_session_segments("imu-52hz", stream="imu")
+            ts = segs[0]["utc_ns"]
+            self.assertEqual(len(ts), 104)
+            self.assertLess(ts[51] - t0, 1_000_000_000)
+            self.assertEqual(ts[52] - t0, 1_000_000_000)
+            self.assertLess(ts[103] - t0, 2_000_000_000)
+
+            out_edf = Path(td) / "imu_52hz.edf"
+            export_session_edfd(store, "imu-52hz", out_edf)
+            parsed = parse_edfd_header_and_tal(out_edf)
+            self.assertEqual(parsed["num_records"], 2)
+            self.assertEqual(parsed["record_onsets_sec"], [0.0, 1.0])
+            self.assertEqual(parsed["gap_jumps_sec"], [])
+            records, _ = _decode_edfd_records(out_edf)
+            acc_x_all = records[0]["ACC_X"] + records[1]["ACC_X"]
+            self.assertEqual(len(records[0]["ACC_X"]), 52)
+            self.assertEqual(len(records[1]["ACC_X"]), 52)
+            for i in range(104):
+                self.assertAlmostEqual(acc_x_all[i], imu_rows[i][0], delta=0.001)
+            # Explicitly check boundary samples 51, 52, 102, 103
+            self.assertAlmostEqual(records[0]["ACC_X"][51], 0.51, delta=0.001)
+            self.assertAlmostEqual(records[1]["ACC_X"][0], 0.52, delta=0.001)
+            self.assertAlmostEqual(records[1]["ACC_X"][50], 1.02, delta=0.001)
+            self.assertAlmostEqual(records[1]["ACC_X"][51], 1.03, delta=0.001)
+
+    def test_custom_sample_rate_hz_preserved_in_edfd(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="yamir_w4a_") as td:
+            store = HotRingStore(Path(td) / "ring", prefer_parquet=False)
+            t0 = 1_764_626_400_000_000_000
+            store.create_session("custom-hz", preset="p1021", started_at_utc="2026-12-01T22:00:00Z")
+            eeg_rows = [[round(i * 0.5, 4), 1.0, 2.0, 3.0] for i in range(100)]
+            imu_rows = [[round(i * 0.02, 4), 0.0, 0.0, 0.0, 0.0, 0.0] for i in range(100)]
+            store.append_segment("custom-hz", stream="eeg", samples=eeg_rows, utc_ns_start=t0, hw_packet_seq_start=0, sample_rate_hz=100.0)
+            store.append_segment("custom-hz", stream="imu", samples=imu_rows, utc_ns_start=t0, hw_packet_seq_start=0, sample_rate_hz=100.0)
+
+            out_edf = Path(td) / "custom_hz.edf"
+            export_session_edfd(store, "custom-hz", out_edf)
+            parsed = parse_edfd_header_and_tal(out_edf)
+            self.assertEqual(parsed["num_records"], 1)
+            # 4 EEG + 6 IMU all at 100 Hz (not truncated to 52 or padded to 256)
+            self.assertEqual(parsed["samples_per_record"][:10], [100] * 10)
+            records, _ = _decode_edfd_records(out_edf)
+            for i in range(100):
+                self.assertAlmostEqual(records[0]["TP9"][i], eeg_rows[i][0], delta=0.01)
+                self.assertAlmostEqual(records[0]["ACC_X"][i], imu_rows[i][0], delta=0.001)
+
+    def test_direct_tmp_export_allowed_but_hot_ring_store_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            HotRingStore("/tmp", allow_tmp=True)
+        with self.assertRaises(ValueError):
+            run_hot_ring_gc("/tmp", allow_tmp=True)
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="yamir_w4a_") as td:
+            store = HotRingStore(Path(td) / "ring", prefer_parquet=False)
+            t0 = 1_764_626_400_000_000_000
+            store.create_session("direct-tmp", preset="p1021", started_at_utc="2026-12-01T22:00:00Z")
+            store.append_segment("direct-tmp", stream="imu", samples=_make_wave(52, 6, 0.5), utc_ns_start=t0, hw_packet_seq_start=0)
+            direct_out = Path("/tmp/test_direct_export.edf")
+            try:
+                res = export_session_edfd(store, "direct-tmp", direct_out, allow_tmp=True)
+                self.assertTrue(direct_out.exists())
+                self.assertEqual(res["num_records"], 1)
+                self.assertEqual(parse_edfd_header_and_tal(direct_out)["num_records"], 1)
+                with self.assertRaises(ValueError):
+                    export_session_edfd(store, "direct-tmp", direct_out, allow_tmp=False)
+            finally:
+                direct_out.unlink(missing_ok=True)
+
+    def test_bisect_annotations_edge_cases(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="yamir_w4a_") as td:
+            store = HotRingStore(Path(td) / "ring", prefer_parquet=False)
+            t0 = 1_764_626_400_000_000_000
+            store.create_session("ann-bisect", preset="p1021", started_at_utc="2026-12-01T22:00:00Z")
+            # obs_secs = [0, 3, 8]
+            for off_s, seq in ((0, 0), (3, 52), (8, 104)):
+                store.append_segment("ann-bisect", stream="imu", samples=_make_wave(52, 6, 0.4), utc_ns_start=t0 + off_s * 1_000_000_000, hw_packet_seq_start=seq)
+            store.add_annotation("ann-bisect", onset_sec=0.0, label="exact_first")
+            store.add_annotation("ann-bisect", onset_sec=3.0, label="exact_mid")
+            store.add_annotation("ann-bisect", onset_sec=5.4, label="between_mid_last")
+            store.add_annotation("ann-bisect", onset_sec=25.0, label="past_last")
+            # Inject an onset < obs_secs[0] directly into manifest to cover bisect_right == 0.
+            sdir, m = store._load("ann-bisect")
+            m["annotations"].append({"onset_sec": -0.5, "label": "before_first"})
+            (sdir / "session.json").write_text(json.dumps(m), encoding="utf-8")
+
+            out_edf = Path(td) / "ann_bisect.edf"
+            export_session_edfd(store, "ann-bisect", out_edf)
+            _, rec_anns = _decode_edfd_records(out_edf)
+            self.assertEqual(len(rec_anns), 3)
+            self.assertEqual(sorted(str(a["label"]) for a in rec_anns[0]), ["before_first", "exact_first"])
+            self.assertEqual(sorted(str(a["label"]) for a in rec_anns[1]), ["between_mid_last", "exact_mid"])
+            self.assertEqual(sorted(str(a["label"]) for a in rec_anns[2]), ["past_last"])
 
 
 if __name__ == "__main__":

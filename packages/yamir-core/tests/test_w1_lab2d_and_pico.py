@@ -158,6 +158,158 @@ class TestW1Lab2dAndPico(unittest.TestCase):
         self.assertEqual(route_epistemic_query("сколько REM в light_rem?", passports=passports)["personal_data_status"], "passport_blocked")
         self.assertEqual(route_epistemic_query("вечерний PVT реакция", available_measurements={"pvt": {"times_of_day": ["morning"]}}, passports=passports)["personal_data_status"], "no_measurement")
 
+    def test_w1_b1_two_date_metadata_does_not_hijack_header(self) -> None:
+        amb = [
+            _w("Взятие:", 30, 40), _w("10.11.2026", 80, 40), _w("Забор:", 170, 40), _w("11.11.2026", 220, 40),
+            _w("Исследование", 30, 90), _w("Результат", 210, 90),
+            _w("Ферритин", 30, 115), _w("42", 210, 115),
+        ]
+        ap = parse_lab_table_2d(amb)
+        self.assertIsNone(ap["collected_date"])
+        self.assertTrue(ap["date_needs_owner_choice"])
+        self.assertEqual({c["date"] for c in ap["date_candidates"] if c["role"] == "collected"}, {"2026-11-10", "2026-11-11"})
+        self.assertIn("COL_ANALYTE_NAME", ap["columns_detected"])
+        self.assertIn("COL_RESULT_CURRENT", ap["columns_detected"])
+        self.assertNotIn("COL_RESULT_PREVIOUS", ap["columns_detected"])
+        self.assertEqual(len(ap["rows"]), 1)
+        self.assertEqual((ap["rows"][0]["raw_name"], ap["rows"][0]["value"], ap["rows"][0]["status"]), ("Ферритин", 42.0, "parsed"))
+
+        single_collected = [
+            _w("Взятие:", 30, 40), _w("10.11.2026", 80, 40), _w("Печать:", 170, 40), _w("12.11.2026", 220, 40),
+            _w("Исследование", 30, 90), _w("Результат", 210, 90),
+            _w("Ферритин", 30, 115), _w("42", 210, 115),
+        ]
+        sp = parse_lab_table_2d(single_collected)
+        self.assertEqual(sp["collected_date"], "2026-11-10")
+        self.assertFalse(sp["date_needs_owner_choice"])
+        self.assertIn("COL_ANALYTE_NAME", sp["columns_detected"])
+        self.assertIn("COL_RESULT_CURRENT", sp["columns_detected"])
+        self.assertEqual(len(sp["rows"]), 1)
+        self.assertEqual(sp["rows"][0]["value"], 42.0)
+
+    def test_w1_b1_previous_result_multiword_header_not_split(self) -> None:
+        for prev_tokens in (
+            ("Предыдущий", "результат"),
+            ("Пред.", "результат"),
+            ("Previous", "result"),
+            ("Прошлый", "результат"),
+        ):
+            with self.subTest(prev_header=" ".join(prev_tokens)):
+                x0 = 200.0
+                p0 = _w(prev_tokens[0], x0, 90)
+                p1 = _w(prev_tokens[1], p0["x1"] + 6.0, 90)
+                words = [
+                    _w("Исследование", 30, 90),
+                    p0, p1,
+                    _w("Результат", p1["x1"] + 45.0, 90),
+                    _w("Ферритин", 30, 120),
+                    _w("15.2", x0 + 25.0, 120),
+                    _w("48.7", p1["x1"] + 50.0, 120),
+                ]
+                parsed = parse_lab_table_2d(words)
+                self.assertIn("COL_RESULT_PREVIOUS", parsed["columns_detected"])
+                self.assertIn("COL_RESULT_CURRENT", parsed["columns_detected"])
+                self.assertEqual(len(parsed["rows"]), 1)
+                row = parsed["rows"][0]
+                self.assertEqual((row["value"], row["status"]), (48.7, "parsed"))
+                self.assertEqual(row["previous_values_quarantined"], ["15.2"])
+
+    def test_w1_b1_three_line_wrapped_analyte_accumulates(self) -> None:
+        words = [
+            _w("Исследование", 30, 90), _w("Результат", 230, 90), _w("Ед.изм.", 310, 90),
+            _w("Витамин", 30, 120),
+            _w("D", 30, 134),
+            _w("25-OH", 30, 148),
+            _w("общий", 30, 162), _w("85.5", 230, 162), _w("нмоль/л", 310, 162),
+        ]
+        parsed = parse_lab_table_2d(words)
+        self.assertEqual(len(parsed["rows"]), 1)
+        row = parsed["rows"][0]
+        self.assertEqual(row["raw_name"], "Витамин D 25-OH общий")
+        self.assertEqual((row["value"], row["status"], row["loinc_code"]), (85.5, "parsed", "1989-3"))
+        self.assertEqual((row["bbox"]["y0"], row["bbox"]["y1"]), (120.0, 172.0))
+
+    def test_w1_b1_page_two_table_preserves_page_one_date(self) -> None:
+        words = [
+            _w("ИНВИТРО", 30, 20, page=1),
+            _w("Дата", 30, 45, page=1), _w("взятия:", 65, 45, page=1), _w("05.11.2026", 120, 45, page=1),
+            _w("Дата", 30, 65, page=1), _w("рождения:", 65, 65, page=1), _w("14.03.1988", 130, 65, page=1),
+            _w("Пациент:", 30, 85, page=1), _w("Иванов", 90, 85, page=1),
+            _w("Дата", 30, 30, page=2), _w("печати:", 65, 30, page=2), _w("07.11.2026", 120, 30, page=2),
+            _w("Исследование", 30, 80, page=2), _w("Результат", 210, 80, page=2),
+            _w("Ферритин", 30, 110, page=2), _w("63", 210, 110, page=2),
+        ]
+        parsed = parse_lab_table_2d(words)
+        self.assertEqual(parsed["collected_date"], "2026-11-05")
+        self.assertFalse(parsed["date_needs_owner_choice"])
+        self.assertFalse(any(c["date"] == "1988-03-14" for c in parsed["date_candidates"]))
+        self.assertTrue(any(c["date"] == "2026-11-07" and c["role"] == "print" for c in parsed["date_candidates"]))
+        self.assertEqual(len(parsed["rows"]), 1)
+        self.assertEqual((parsed["rows"][0]["value"], parsed["rows"][0]["bbox"]["page"]), (63.0, 2))
+
+    def test_w1_b3_passport_blocked_queries_yo_normalization(self) -> None:
+        findings = [
+            {
+                "id": "f-light-sleep",
+                "title": "Легкий сон",
+                "outcome_construct_id": "sleep_staging",
+                "abstract_original": "Исследование про лёгкий сон и фазы сна.",
+            }
+        ]
+        passports = [
+            {
+                "construct_id": "sleep_staging",
+                "blocked_queries": ["лёгкий сон"],
+                "limitations": "Wearable cannot reliably isolate light sleep",
+            }
+        ]
+        for query in ("лёгкий сон", "легкий сон"):
+            with self.subTest(query=query):
+                res = search_pico_graph(query, findings=findings, passports=passports)
+                self.assertEqual(res["personal_data_status"], "passport_blocked")
+                self.assertEqual(res["verdict"], "abstain_no_applicable_evidence")
+
+    def test_w1_b3_passport_construct_and_cannot_separate_yo_normalization(self) -> None:
+        findings = [
+            {
+                "id": "f-intake",
+                "title": "Приём и лёгкий сон",
+                "outcome_construct_id": "приём",
+                "abstract_original": "Приём пищи и лёгкий сон.",
+            }
+        ]
+        passports = [
+            {
+                "construct_id": "приём",
+                "cannot_separate": ["лёгкий"],
+                "limitations": "Cannot separate intake effect from light sleep",
+            }
+        ]
+        for query in ("прием легкий", "приём лёгкий"):
+            with self.subTest(query=query):
+                res = search_pico_graph(query, findings=findings, passports=passports)
+                self.assertEqual(res["personal_data_status"], "passport_blocked")
+                self.assertEqual(res["verdict"], "abstain_no_applicable_evidence")
+
+    def test_w1_b3_passport_notes_yo_normalization_for_matched_finding(self) -> None:
+        findings = [
+            {
+                "id": "f-priem",
+                "title": "Приём добавки",
+                "outcome_construct_id": "приём",
+                "abstract_original": "Исследование про приём добавки утром.",
+            }
+        ]
+        passports = [
+            {
+                "construct_id": "прием",
+                "limitations": "Verify intake timing",
+            }
+        ]
+        res = search_pico_graph("приём добавки", findings=findings, passports=passports)
+        self.assertEqual(res["verdict"], "matched")
+        self.assertIn("[прием] Verify intake timing", res["passport_notes"])
+
 
 if __name__ == "__main__":
     unittest.main()

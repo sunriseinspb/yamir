@@ -16,6 +16,7 @@ Strictly read-only, zero-LLM, C1-C2 observational framing (not a medical diagnos
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from datetime import date, datetime, timedelta, timezone
 import json
 import math
@@ -28,6 +29,8 @@ MAJOR_AWAKENING_MIN = 25.0
 SPLIT_NIGHT_BREAK_MIN = 30.0
 HR_AROUSAL_DELTA_BPM = 18.0
 HR_AROUSAL_FLOOR_BPM = 76.0
+_SLEEP_STAGE_TYPES = frozenset({"LIGHT", "DEEP", "REM", "ASLEEP"})
+_AWAKE_STAGE_TYPES = frozenset({"AWAKE", "WAKE"})
 _MULTIMODAL_KEYS = (
     "eog_corr_af7_af8", "spindle_burst_rate", "emg_high_ratio",
     "resp_rr_cv", "ppg_pwa_drop_ratio", "delta_hbo2_cort",
@@ -125,6 +128,136 @@ def _classify_muse_epoch(mj: Mapping[str, Any]) -> str | None:
     return "light_rem"
 
 
+def _normalize_stage_type(raw: Any) -> str:
+    stype = str(raw or "").strip().upper()
+    if stype in _AWAKE_STAGE_TYPES:
+        return "AWAKE"
+    return stype
+
+
+def _format_utc_iso(dt: datetime) -> str:
+    dt_utc = dt.astimezone(timezone.utc)
+    if dt_utc.microsecond == 0:
+        return dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt_utc.isoformat().replace("+00:00", "Z")
+
+
+def _shift_local_str(raw: str, delta: timedelta) -> str:
+    text = raw.strip()
+    if not text or delta.total_seconds() == 0.0:
+        return raw
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%H:%M", "%H:%M:%S"):
+        try:
+            dt = datetime.strptime(text, fmt)
+            return (dt + delta).strftime(fmt)
+        except ValueError:
+            continue
+    iso_text = text.replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(iso_text)
+        out = (dt + delta).isoformat()
+        if text.endswith("Z") and out.endswith("+00:00"):
+            return out[:-6] + "Z"
+        return out
+    except ValueError:
+        return raw
+
+
+def _canonicalize_fitbit_stages(stages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop invalid stages, sort & clip overlaps for timed stages, and merge adjacent same-type spans."""
+    if not stages:
+        return []
+
+    valid: list[dict[str, Any]] = []
+    all_timed = True
+    for sg in stages:
+        if not isinstance(sg, Mapping):
+            continue
+        dur = _safe_float(sg.get("duration_min"))
+        s1 = _parse_iso(sg.get("start_utc"))
+        s2 = _parse_iso(sg.get("end_utc"))
+        if s1 is not None and s2 is not None and s2 <= s1:
+            continue
+        if dur is not None and dur <= 0.0:
+            continue
+        if dur is None:
+            if s1 is not None and s2 is not None:
+                dur = (s2 - s1).total_seconds() / 60.0
+            else:
+                continue
+        if s1 is None or s2 is None:
+            all_timed = False
+        valid.append(
+            {
+                "type": _normalize_stage_type(sg.get("type")),
+                "start_local": str(sg.get("start_local") or ""),
+                "end_local": str(sg.get("end_local") or ""),
+                "start_utc": str(sg.get("start_utc") or ""),
+                "end_utc": str(sg.get("end_utc") or ""),
+                "duration_min": float(dur),
+                "_s1": s1,
+                "_s2": s2,
+            }
+        )
+
+    if not valid:
+        return []
+
+    if all_timed:
+        valid.sort(key=lambda it: (it["_s1"], it["_s2"]))
+        clipped: list[dict[str, Any]] = []
+        cursor: datetime | None = None
+        for it in valid:
+            s1: datetime = it["_s1"]
+            s2: datetime = it["_s2"]
+            if cursor is not None and s1 < cursor:
+                left = cursor
+                if left >= s2:
+                    continue
+                delta = left - s1
+                it = {
+                    **it,
+                    "_s1": left,
+                    "start_utc": _format_utc_iso(left),
+                    "start_local": _shift_local_str(it["start_local"], delta),
+                    "duration_min": (s2 - left).total_seconds() / 60.0,
+                }
+            clipped.append(it)
+            cursor = it["_s2"]
+        valid = clipped
+
+    merged: list[dict[str, Any]] = []
+    for it in valid:
+        if merged:
+            prev = merged[-1]
+            same_type = prev["type"] == it["type"]
+            prev_e = prev["_s2"]
+            cur_s = it["_s1"]
+            contiguous = (
+                (prev_e is not None and cur_s is not None and prev_e == cur_s)
+                or (prev_e is None and cur_s is None)
+            )
+            if same_type and contiguous:
+                prev["duration_min"] += it["duration_min"]
+                prev["end_local"] = it["end_local"] or prev["end_local"]
+                prev["end_utc"] = it["end_utc"] or prev["end_utc"]
+                prev["_s2"] = it["_s2"]
+                continue
+        merged.append(it)
+
+    return [
+        {
+            "type": it["type"],
+            "start_local": it["start_local"],
+            "end_local": it["end_local"],
+            "start_utc": it["start_utc"],
+            "end_utc": it["end_utc"],
+            "duration_min": it["duration_min"],
+        }
+        for it in merged
+    ]
+
+
 def _segment_fitbit_stages(
     stages: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -132,11 +265,12 @@ def _segment_fitbit_stages(
     distinguishing initial onset latency, mid-night breaks, trailing awake in bed,
     biphasic sleep halves, and short post-break morning tails.
     """
+    stages = _canonicalize_fitbit_stages(stages)
     major_awakenings: list[dict[str, Any]] = []
-    # Identify indices of first and last non-AWAKE stage
+    # Identify indices of first and last real sleep stage
     sleep_indices = [
         i for i, sg in enumerate(stages)
-        if str(sg.get("type") or "").upper() != "AWAKE" and (_safe_float(sg.get("duration_min")) or 0.0) > 0.0
+        if sg["type"] in _SLEEP_STAGE_TYPES and (_safe_float(sg.get("duration_min")) or 0.0) > 0.0
     ]
     first_sleep_idx = sleep_indices[0] if sleep_indices else None
     last_sleep_idx = sleep_indices[-1] if sleep_indices else None
@@ -153,14 +287,14 @@ def _segment_fitbit_stages(
         last_sleep_end_local = str(stages[last_sleep_idx].get("end_local") or "") or None
         last_sleep_end_utc = str(stages[last_sleep_idx].get("end_utc") or "") or None
         for sg in stages[:first_sleep_idx]:
-            if str(sg.get("type") or "").upper() == "AWAKE":
+            if sg["type"] in _AWAKE_STAGE_TYPES:
                 onset_awake_min += _safe_float(sg.get("duration_min")) or 0.0
         trail_start_loc: str | None = None
         trail_end_loc: str | None = None
         trail_start_utc: str | None = None
         trail_end_utc: str | None = None
         for sg in stages[last_sleep_idx + 1 :]:
-            if str(sg.get("type") or "").upper() == "AWAKE":
+            if sg["type"] in _AWAKE_STAGE_TYPES:
                 d_val = _safe_float(sg.get("duration_min")) or 0.0
                 if d_val > 0.0:
                     trailing_awake_min += d_val
@@ -183,6 +317,7 @@ def _segment_fitbit_stages(
     mid_night_awakenings: list[dict[str, Any]] = []
     cur_asleep = 0.0
     cur_awake = 0.0
+    pending_internal_awake = 0.0
     cur_deep = 0.0
     cur_rem = 0.0
     cur_light = 0.0
@@ -192,7 +327,8 @@ def _segment_fitbit_stages(
     cur_end_utc: str | None = None
 
     def _flush_block() -> None:
-        nonlocal cur_asleep, cur_awake, cur_deep, cur_rem, cur_light, cur_start, cur_end, cur_start_utc, cur_end_utc
+        nonlocal cur_asleep, cur_awake, pending_internal_awake, cur_deep, cur_rem, cur_light
+        nonlocal cur_start, cur_end, cur_start_utc, cur_end_utc
         if cur_asleep > 0.0 and cur_start and cur_end:
             blocks.append(
                 {
@@ -209,6 +345,7 @@ def _segment_fitbit_stages(
             )
         cur_asleep = 0.0
         cur_awake = 0.0
+        pending_internal_awake = 0.0
         cur_deep = 0.0
         cur_rem = 0.0
         cur_light = 0.0
@@ -218,7 +355,7 @@ def _segment_fitbit_stages(
         cur_end_utc = None
 
     for idx, sg in enumerate(stages):
-        stype = str(sg.get("type") or "").upper()
+        stype = _normalize_stage_type(sg.get("type"))
         dur = _safe_float(sg.get("duration_min")) or 0.0
         if dur <= 0.0:
             continue
@@ -227,7 +364,7 @@ def _segment_fitbit_stages(
         s_utc = str(sg.get("start_utc") or "")
         e_utc = str(sg.get("end_utc") or "")
 
-        if stype == "AWAKE":
+        if stype in _AWAKE_STAGE_TYPES:
             is_mid_night = (
                 first_sleep_idx is not None
                 and last_sleep_idx is not None
@@ -248,15 +385,19 @@ def _segment_fitbit_stages(
             if is_mid_night and dur >= SPLIT_NIGHT_BREAK_MIN and cur_asleep > 0.0:
                 _flush_block()
             elif is_mid_night and cur_asleep > 0.0:
-                cur_awake += dur
-                cur_end = e_loc
-                cur_end_utc = e_utc
+                pending_internal_awake += dur
+            continue
+
+        if stype not in _SLEEP_STAGE_TYPES:
             continue
 
         # Sleep stage (LIGHT / DEEP / REM / ASLEEP)
         if cur_start is None:
             cur_start = s_loc
             cur_start_utc = s_utc
+        elif pending_internal_awake > 0.0:
+            cur_awake += pending_internal_awake
+            pending_internal_awake = 0.0
         cur_end = e_loc
         cur_end_utc = e_utc
         cur_asleep += dur
@@ -323,13 +464,52 @@ def _segment_fitbit_stages(
     }
 
 
-def _find_fitbit_stage_at(stages: list[dict[str, Any]], ts_utc: datetime) -> str | None:
-    for sg in stages:
+def _build_stage_index(stages: list[dict[str, Any]]) -> tuple[list[datetime], list[datetime], list[str]]:
+    """Build a canonical sorted half-open interval index for O(log N) stage lookup."""
+    canonical = _canonicalize_fitbit_stages(stages)
+    intervals: list[tuple[datetime, datetime, str]] = []
+    for sg in canonical:
         s1 = _parse_iso(sg.get("start_utc"))
         s2 = _parse_iso(sg.get("end_utc"))
-        if s1 is not None and s2 is not None and s1 <= ts_utc < s2:
-            return str(sg.get("type") or "").upper()
+        if s1 is not None and s2 is not None and s2 > s1:
+            intervals.append((s1, s2, sg["type"]))
+    intervals.sort(key=lambda item: (item[0], item[1]))
+    starts: list[datetime] = []
+    ends: list[datetime] = []
+    types: list[str] = []
+    cursor: datetime | None = None
+    for s1, s2, stype in intervals:
+        if cursor is not None and s1 < cursor:
+            s1 = cursor
+            if s1 >= s2:
+                continue
+        starts.append(s1)
+        ends.append(s2)
+        types.append(stype)
+        cursor = s2
+    return starts, ends, types
+
+
+def _lookup_stage_at(
+    index: tuple[list[datetime], list[datetime], list[str]],
+    ts_utc: datetime,
+) -> str | None:
+    """Lookup normalized Fitbit stage type at `ts_utc` on half-open interval [start, end)."""
+    starts, ends, types = index
+    if not starts:
+        return None
+    if ts_utc.tzinfo is None:
+        ts_utc = ts_utc.replace(tzinfo=timezone.utc)
+    else:
+        ts_utc = ts_utc.astimezone(timezone.utc)
+    pos = bisect_right(starts, ts_utc) - 1
+    if pos >= 0 and starts[pos] <= ts_utc < ends[pos]:
+        return types[pos]
     return None
+
+
+def _find_fitbit_stage_at(stages: list[dict[str, Any]], ts_utc: datetime) -> str | None:
+    return _lookup_stage_at(_build_stage_index(stages), ts_utc)
 
 
 def _analyze_hr_during_sleep(
@@ -365,6 +545,7 @@ def _analyze_hr_during_sleep(
     pre_wake_start_utc = wake_ref_utc - timedelta(minutes=60)
 
     hidden_arousals: list[dict[str, Any]] = []
+    stage_index = _build_stage_index(stages) if stages else ([], [], [])
     # Merge adjacent arousal minutes within 3 min into distinct arousal events
     cur_ev: dict[str, Any] | None = None
     last_dt: datetime | None = None
@@ -373,8 +554,8 @@ def _analyze_hr_during_sleep(
         bpm = float(r["bpm"])
         if dt is None or bpm < threshold:
             continue
-        stage = _find_fitbit_stage_at(stages, dt) if stages else None
-        if stage == "AWAKE":
+        stage = _lookup_stage_at(stage_index, dt) if stages else None
+        if stage in _AWAKE_STAGE_TYPES:
             continue
         in_pre_wake = pre_wake_start_utc <= dt <= wake_ref_utc
         if cur_ev is not None and last_dt is not None and (dt - last_dt).total_seconds() <= 180.0:
@@ -546,6 +727,7 @@ def _analyze_muse_overnight_ro(
     bat_last_live: float | None = _safe_float(summary.get("battery_end_pct"))
 
     # Epoch-by-epoch overlay against Fitbit stages
+    stage_index = _build_stage_index(fitbit_stages) if (has_reference and fitbit_stages) else ([], [], [])
     overlap_total = 0
     overlap_sleep_agree = 0
     overlap_muse_deep = 0
@@ -580,11 +762,11 @@ def _analyze_muse_overnight_ro(
             if b <= a:
                 continue
             weight = (b - a).total_seconds() / 30
-            fb_stage = _find_fitbit_stage_at(fitbit_stages, a + (b-a)/2)
-            if fb_stage is not None:
+            fb_stage = _lookup_stage_at(stage_index, a + (b - a) / 2)
+            if fb_stage is not None and (fb_stage in _SLEEP_STAGE_TYPES or fb_stage in _AWAKE_STAGE_TYPES):
                 overlap_total += weight
                 muse_asleep = cls != "wake"
-                fb_asleep = fb_stage != "AWAKE"
+                fb_asleep = fb_stage in _SLEEP_STAGE_TYPES
                 if muse_asleep == fb_asleep:
                     overlap_sleep_agree += weight
                 if cls == "deep_n3":

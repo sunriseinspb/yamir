@@ -312,6 +312,54 @@ def log_yamir_activity(
     }
 
 
+def _query_recent_activity_rows(
+    conn: sqlite3.Connection,
+    *,
+    since_iso: str,
+    limit: int = 25,
+    event_kinds: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    lim = max(1, min(int(limit), 100))
+    params: list[Any] = [since_iso]
+    kind_clause = ""
+    if event_kinds:
+        clean_kinds = [str(k).strip().lower() for k in event_kinds if str(k).strip().lower() in ACTIVITY_EVENT_KINDS]
+        if not clean_kinds:
+            return []
+        placeholders = ",".join("?" for _ in clean_kinds)
+        kind_clause = f" AND event_kind IN ({placeholders})"
+        params.extend(clean_kinds)
+    params.append(lim)
+
+    rows = conn.execute(
+        f"""
+        SELECT event_id, event_kind, status, title_ru, detail_ru,
+               count_new, deep_link, acknowledged_at, created_at
+        FROM yamir_activity_log
+        WHERE created_at >= ?{kind_clause}
+        ORDER BY created_at DESC
+        LIMIT ?
+        """,
+        params,
+    ).fetchall()
+    return [
+        {
+            "event_id": str(r["event_id"]),
+            "event_kind": str(r["event_kind"]),
+            "tab": EVENT_KIND_TO_TAB.get(str(r["event_kind"]), "today"),
+            "status": str(r["status"]),
+            "title_ru": str(r["title_ru"]),
+            "detail_ru": str(r["detail_ru"]) if r["detail_ru"] else None,
+            "count_new": int(r["count_new"] or 0),
+            "deep_link": str(r["deep_link"]) if r["deep_link"] else None,
+            "acknowledged": r["acknowledged_at"] is not None,
+            "acknowledged_at": str(r["acknowledged_at"]) if r["acknowledged_at"] else None,
+            "created_at": str(r["created_at"]),
+        }
+        for r in rows
+    ]
+
+
 def list_recent_activity_ro(
     live_db_path: Path | str | None,
     *,
@@ -328,48 +376,8 @@ def list_recent_activity_ro(
         if not _table_exists(conn, "yamir_activity_log"):
             return []
         eff_now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
-        eff_hours = max(1, min(int(hours), 720))
-        cutoff = (eff_now - timedelta(hours=eff_hours)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-        lim = max(1, min(int(limit), 100))
-
-        params: list[Any] = [cutoff]
-        kind_clause = ""
-        if event_kinds:
-            clean_kinds = [str(k).strip().lower() for k in event_kinds if str(k).strip().lower() in ACTIVITY_EVENT_KINDS]
-            if not clean_kinds:
-                return []
-            placeholders = ",".join("?" for _ in clean_kinds)
-            kind_clause = f" AND event_kind IN ({placeholders})"
-            params.extend(clean_kinds)
-        params.append(lim)
-
-        rows = conn.execute(
-            f"""
-            SELECT event_id, event_kind, status, title_ru, detail_ru,
-                   count_new, deep_link, acknowledged_at, created_at
-            FROM yamir_activity_log
-            WHERE created_at >= ?{kind_clause}
-            ORDER BY created_at DESC
-            LIMIT ?
-            """,
-            params,
-        ).fetchall()
-        return [
-            {
-                "event_id": str(r["event_id"]),
-                "event_kind": str(r["event_kind"]),
-                "tab": EVENT_KIND_TO_TAB.get(str(r["event_kind"]), "today"),
-                "status": str(r["status"]),
-                "title_ru": str(r["title_ru"]),
-                "detail_ru": str(r["detail_ru"]) if r["detail_ru"] else None,
-                "count_new": int(r["count_new"] or 0),
-                "deep_link": str(r["deep_link"]) if r["deep_link"] else None,
-                "acknowledged": r["acknowledged_at"] is not None,
-                "acknowledged_at": str(r["acknowledged_at"]) if r["acknowledged_at"] else None,
-                "created_at": str(r["created_at"]),
-            }
-            for r in rows
-        ]
+        since_iso = (eff_now - timedelta(hours=max(1, min(int(hours), 720)))).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return _query_recent_activity_rows(conn, since_iso=since_iso, limit=limit, event_kinds=event_kinds)
     except sqlite3.Error:
         return []
     finally:
@@ -384,25 +392,26 @@ def get_activity_pulse_summary_ro(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """Assemble Anti-Silent UI pulse summary for Today, Lab, and Timeline."""
-    events = list_recent_activity_ro(live_db_path, hours=hours, limit=limit, now_utc=now_utc)
+    events: list[dict[str, Any]] = []
     unack_by_tab: dict[str, int] = {"today": 0, "timeline": 0, "lab": 0, "me": 0}
     unack_total = 0
     latest_by_kind: dict[str, dict[str, Any]] = {}
     important_kinds = ("radar_translate", "radar_deep_digest", "day_synthesis", "radar_fetch")
 
-    for ev in events:
-        kind = ev["event_kind"]
-        if kind not in latest_by_kind:
-            latest_by_kind[kind] = ev
-
     # Dedicated indexed query for unacknowledged important updates so hourly env/weather events never evict tab badges
     top_unack: dict[str, Any] | None = None
-    eff_now = now_utc if now_utc is not None else datetime.now(timezone.utc)
-    since_iso = (eff_now - timedelta(hours=max(1, min(int(hours), 720)))).isoformat().replace("+00:00", "Z")
+    eff_now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    since_iso = (eff_now - timedelta(hours=max(1, min(int(hours), 720)))).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     conn = _open_ro(live_db_path)
     if conn is not None:
         try:
             if _table_exists(conn, "yamir_activity_log"):
+                events = _query_recent_activity_rows(conn, since_iso=since_iso, limit=limit)
+                for ev in events:
+                    kind = ev["event_kind"]
+                    if kind not in latest_by_kind:
+                        latest_by_kind[kind] = ev
+
                 ph = ",".join("?" for _ in important_kinds)
                 rows = conn.execute(
                     f"""

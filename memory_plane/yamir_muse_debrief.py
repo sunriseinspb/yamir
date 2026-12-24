@@ -1261,12 +1261,40 @@ def build_muse_session_debrief_ro(
     tte_est = _safe_float(sm.get("battery_tte_hours_est"))
     flushes_cnt = sm.get("disk_flushes_count")
     led_state = sm.get("led_indicator_enabled")
-    if muse_preset or ua_mean is not None or bat_start is not None or isinstance(flushes_cnt, int):
+    muse_fw = str(sm.get("muse_fw_version") or "").strip()
+    muse_ble_fw = str(sm.get("muse_ble_fw_version") or "").strip()
+    has_ble_diag = "ble_disconnect_count" in sm
+    ble_disc_cnt = int(sm.get("ble_disconnect_count") or 0) if isinstance(sm.get("ble_disconnect_count"), int) else 0
+    ble_rec_cnt = int(sm.get("ble_reconnect_count") or 0) if isinstance(sm.get("ble_reconnect_count"), int) else 0
+    ble_att_cnt = int(sm.get("ble_reconnect_attempts_total") or 0) if isinstance(sm.get("ble_reconnect_attempts_total"), int) else 0
+    ble_scans = int(sm.get("ble_scan_starts") or 0) if isinstance(sm.get("ble_scan_starts"), int) else 0
+    ble_sightings = int(sm.get("ble_scan_sightings_after_drop") or 0) if isinstance(sm.get("ble_scan_sightings_after_drop"), int) else 0
+    ble_conn_to = int(sm.get("ble_connect_timeouts") or 0) if isinstance(sm.get("ble_connect_timeouts"), int) else 0
+    ble_wd_rec = int(sm.get("ble_watchdog_reconnects") or 0) if isinstance(sm.get("ble_watchdog_reconnects"), int) else 0
+    ble_err_cnt = int(sm.get("ble_error_count") or 0) if isinstance(sm.get("ble_error_count"), int) else 0
+    ble_last_err_code = sm.get("ble_last_error_code") if isinstance(sm.get("ble_last_error_code"), int) else None
+    ble_drop_reason = str(sm.get("ble_drop_reason") or "").strip().lower()
+    _BLE_REASON_RU: dict[str, str] = {
+        "recovered": "связь восстановилась автоматически",
+        "headband_disappeared_from_ble": "ободок пропал из эфира BLE (выключился, кнопка питания или сон по таймауту)",
+        "headband_seen_not_connecting": "ободок виден в эфире BLE, но не принял подключение",
+        "connect_timeout_loop": "ободок виден в эфире, но подключения падали по таймауту",
+        "silent_stream_watchdog": "поток ЭЭГ завис, перезапуск BLE не вернул сигнал",
+        "preset_switch_timeout": "таймаут смены пресета",
+        "gatt_error": "ошибка BLE/GATT",
+        "disconnect_unknown": "причина обрыва не уточнена",
+    }
+    ble_reason_ru = _BLE_REASON_RU.get(ble_drop_reason, "")
+
+    if muse_preset or ua_mean is not None or bat_start is not None or isinstance(flushes_cnt, int) or muse_fw:
         hw_parts: list[str] = []
         if muse_preset:
             hw_parts.append(f"пресет {muse_preset}")
         if isinstance(led_state, bool):
             hw_parts.append("LED выкл" if not led_state else "LED вкл")
+        if muse_fw:
+            fw_txt = f"прошивка {muse_fw}" + (f" (BLE {muse_ble_fw})" if muse_ble_fw else "")
+            hw_parts.append(fw_txt)
         if ua_mean is not None:
             eff_abs = ua_abs if ua_abs is not None else abs(ua_mean)
             ma_txt = f"{eff_abs / 1000.0:.1f} мА"
@@ -1279,6 +1307,23 @@ def build_muse_session_debrief_ro(
         if hw_parts:
             session_dynamics_ru.append("Режим ободка и питание: " + " · ".join(hw_parts) + ".")
 
+    if has_ble_diag and (ble_disc_cnt > 0 or ble_wd_rec > 0 or ble_err_cnt > 0):
+        ble_bits: list[str] = [f"обрывов: {ble_disc_cnt}", f"возвратов: {ble_rec_cnt}"]
+        if ble_att_cnt > 0:
+            ble_bits.append(f"попыток: {ble_att_cnt}")
+        if ble_scans > 0:
+            ble_bits.append(f"виден в BLE после обрыва: {ble_sightings} (сканов {ble_scans})")
+        if ble_conn_to > 0:
+            ble_bits.append(f"таймаутов connect: {ble_conn_to}")
+        if ble_wd_rec > 0:
+            ble_bits.append(f"перезапусков watchdog: {ble_wd_rec}")
+        if ble_err_cnt > 0:
+            err_tail = f" (код {ble_last_err_code})" if ble_last_err_code is not None else ""
+            ble_bits.append(f"ошибок LibMuse: {ble_err_cnt}{err_tail}")
+        if ble_reason_ru:
+            ble_bits.append(ble_reason_ru)
+        session_dynamics_ru.append("Диагностика BLE: " + " · ".join(ble_bits) + ".")
+
     # Caveats
     caveats_ru: list[str] = []
     if overnight_telemetry and overnight_telemetry.get("dropped_mid_night"):
@@ -1287,10 +1332,18 @@ def build_muse_session_debrief_ro(
             if overnight_telemetry.get("battery_last_live_pct") is not None
             else ""
         )
-        caveats_ru.append(
-            f"Во время ночной записи BLE-соединение оборвалось в {overnight_telemetry.get('last_live_local') or '?'}{bat_drop}: "
-            f"живой сигнал ЭЭГ покрыл {_fmt_hm_ru(overnight_telemetry['live_minutes'])} из {_fmt_hm_ru(dur_min)}."
-        )
+        if has_ble_diag and ble_disc_cnt > 0:
+            reason_tail = f" ({ble_reason_ru})" if ble_reason_ru else ""
+            caveats_ru.append(
+                f"Во время ночной записи BLE-соединение оборвалось в {overnight_telemetry.get('last_live_local') or '?'}{bat_drop}{reason_tail}: "
+                f"попыток авто-возврата {ble_att_cnt}, живой сигнал ЭЭГ покрыл {_fmt_hm_ru(overnight_telemetry['live_minutes'])} из {_fmt_hm_ru(dur_min)}."
+            )
+        else:
+            caveats_ru.append(
+                f"Сигнал ЭЭГ прервался в {overnight_telemetry.get('last_live_local') or '?'}{bat_drop} "
+                f"(подробные события BLE в этой сборке не записывались): "
+                f"живые данные покрыли {_fmt_hm_ru(overnight_telemetry['live_minutes'])} из {_fmt_hm_ru(dur_min)}."
+            )
     if target.get("recording_status") == "interrupted_recovered":
         caveats_ru.append(
             "Запись была прервана и автоматически восстановлена из последнего 30-секундного чекпоинта на диске."
@@ -1330,7 +1383,10 @@ def build_muse_session_debrief_ro(
         if overnight_telemetry:
             dur_label = f"сигнал за {_fmt_hm_ru(overnight_telemetry['live_minutes'])} из {dur_min:.0f} мин сессии"
             if overnight_telemetry["dropped_mid_night"] and overnight_telemetry["live_epochs"]:
-                dur_label += ", подтверждения обрыва BLE нет"
+                if has_ble_diag and ble_disc_cnt > 0:
+                    dur_label += f", обрыв BLE ({ble_reason_ru or 'причина не уточнена'})"
+                else:
+                    dur_label += ", события BLE не записывались"
         else:
             dur_label = "итог без подтверждённого покрытия ЭЭГ"
         if sleep_hl_bits:
@@ -1703,6 +1759,17 @@ def _save_deep_analysis(
     return now_iso
 
 
+def _filter_zdr_packet_privacy(obj: Any) -> Any:
+    """Recursively redact strings blocked by the privacy barrier before outbound Cloud-ZDR calls."""
+    if isinstance(obj, str):
+        return "[redacted]" if is_blocked_by_privacy_barrier(obj) else obj
+    if isinstance(obj, Mapping):
+        return {k: _filter_zdr_packet_privacy(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_filter_zdr_packet_privacy(item) for item in obj]
+    return obj
+
+
 def generate_deep_day_analysis(
     live_db_path: Path | str,
     *,
@@ -1821,6 +1888,7 @@ def generate_deep_day_analysis(
         "companion": comp_ctx if comp_ctx.get("available") else None,
     }
     packet = {k: v for k, v in packet.items() if v not in (None, [], {})}
+    packet = _filter_zdr_packet_privacy(packet)
     packet_json = json.dumps(packet, ensure_ascii=False, separators=(",", ":"))
     max_body = min(MAX_DEEP_PROMPT_CHARS, 1120)
     if len(packet_json) > max_body:
@@ -1995,9 +2063,25 @@ def generate_deep_muse_debrief(
         "same_day_analysis": day_ctx,
         "companion_life_context": comp_ctx,
     }
+    packet = {k: v for k, v in packet.items() if v not in (None, [], {})}
+    packet = _filter_zdr_packet_privacy(packet)
     packet_json = json.dumps(packet, ensure_ascii=False, separators=(",", ":"))
-    if len(packet_json) > MAX_DEEP_PROMPT_CHARS:
-        packet_json = packet_json[:MAX_DEEP_PROMPT_CHARS] + "...(truncated)"
+    max_body = min(MAX_DEEP_PROMPT_CHARS, 1120)
+    if len(packet_json) > max_body:
+        for drop_key in (
+            "companion_life_context",
+            "overnight_telemetry",
+            "same_day_analysis",
+            "session_dynamics_ru",
+            "baseline",
+        ):
+            if drop_key in packet:
+                packet.pop(drop_key, None)
+                packet_json = json.dumps(packet, ensure_ascii=False, separators=(",", ":"))
+                if len(packet_json) <= max_body:
+                    break
+    if len(packet_json) > max_body:
+        packet_json = packet_json[: max_body - 12] + "...(trimmed)"
 
     system_prompt = (
         "Ты нейрофизиологический аналитик ЯМИРа. "

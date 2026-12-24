@@ -77,15 +77,15 @@ def _passport_check(q_low: str, constructs: Sequence[str], passports: Sequence[M
     blocked, warnings, cset = False, [], set(constructs)
     for pp in passports:
         if not isinstance(pp, Mapping): continue
-        pcid = str(pp.get("construct_id") or pp.get("metric_id") or pp.get("id") or "").strip().lower()
+        pcid = str(pp.get("construct_id") or pp.get("metric_id") or pp.get("id") or "").strip().lower().replace("ё", "е")
         prefix = f"[{pcid}] " if pcid else ""
         lims_raw = pp.get("limitations")
         lims = [lims_raw.strip()] if isinstance(lims_raw, str) and lims_raw.strip() else [str(x).strip() for x in (lims_raw or ()) if str(x).strip()]
         hit_block = False
-        for bq in (str(x).strip().lower() for x in (pp.get("blocked_queries") or ()) if str(x).strip()):
+        for bq in (str(x).strip().lower().replace("ё", "е") for x in (pp.get("blocked_queries") or ()) if str(x).strip()):
             if _word_in(bq, q_low) or bq in cset: hit_block = True; warnings.append(f"{prefix}blocked_query:{bq}")
         if pcid and (_word_in(pcid, q_low) or pcid in cset):
-            for sep in (str(x).strip().lower() for x in (pp.get("cannot_separate") or ()) if str(x).strip()):
+            for sep in (str(x).strip().lower().replace("ё", "е") for x in (pp.get("cannot_separate") or ()) if str(x).strip()):
                 if _word_in(sep, q_low) or sep in cset: hit_block = True; warnings.append(f"{prefix}cannot_separate:{sep}")
             if not hit_block and lims: warnings.append(f"{prefix}{'; '.join(lims)}")
         if hit_block:
@@ -109,7 +109,7 @@ def route_epistemic_query(
     elif available_measurements is None:
         personal_status = "no_measurement"
     else:
-        avail_norm = {str(k).lower(): v for k, v in available_measurements.items()}
+        avail_norm = {str(k).lower().replace("ё", "е"): v for k, v in available_measurements.items()}
         want_ev = bool(re.search(r"вечер\w*|на\s+ночь|перед\s+сном|evening", q_low))
         want_mo = bool(re.search(r"утром|утренн\w*|morning", q_low))
         found_any = False
@@ -180,7 +180,7 @@ def search_pico_graph(
         if (overlap := ov_orig + ov_exp) == 0:
             continue
         score = max(s_orig, s_exp) + 0.15 * min(s_orig, s_exp)
-        f_cid = str(f.get("outcome_construct_id") or f.get("construct_id") or "").strip().lower()
+        f_cid = str(f.get("outcome_construct_id") or f.get("construct_id") or "").strip().lower().replace("ё", "е")
         indirect_warn: str | None = None
         if q_constructs and f_cid:
             if f_cid in q_constructs:
@@ -217,9 +217,9 @@ def search_pico_graph(
         peer_id = dst if src in matched_ids else src
         cq_out.append({"edge_type": rel, "from": src, "to": dst, "peer_id": peer_id, "note": str(e.get("note") or e.get("reason") or ""), "finding": by_id.get(peer_id)})
     notes = list(route_info["passport_warnings"])
-    rel_cids = q_constructs | {str(m.get(k) or "").strip().lower() for m in matches for k in ("outcome_construct_id", "construct_id") if m.get(k)}
+    rel_cids = q_constructs | {str(m.get(k) or "").strip().lower().replace("ё", "е") for m in matches for k in ("outcome_construct_id", "construct_id") if m.get(k)}
     for pp in passports:
-        if isinstance(pp, Mapping) and (pcid := str(pp.get("construct_id") or pp.get("metric_id") or pp.get("id") or "").strip().lower()) in rel_cids:
+        if isinstance(pp, Mapping) and (pcid := str(pp.get("construct_id") or pp.get("metric_id") or pp.get("id") or "").strip().lower().replace("ё", "е")) in rel_cids:
             lims = pp.get("limitations")
             if (lim_txt := lims if isinstance(lims, str) else "; ".join(str(x) for x in (lims or ()))):
                 notes.append(f"[{pcid}] {lim_txt}")

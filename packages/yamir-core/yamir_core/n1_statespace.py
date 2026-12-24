@@ -74,13 +74,15 @@ def cluster_synoptic_episodes(
     points.sort(key=lambda item: item[0])
     date_to_delta: dict[str, float] = {}
     flagged: list[tuple[datetime, str, float, str]] = []
-    left = 0
+    left = right = 0
     for i, (dt, hpa, d_iso) in enumerate(points):
         while left < i and (dt - points[left][0]).total_seconds() > 93600.0: left += 1
+        if right < left: right = left
+        while right < i and (dt - points[right][0]).total_seconds() >= 79200.0: right += 1
         best_delta, best_err = None, float("inf")
-        for j in range(left, i):
+        for j in range(left, right):
             age_s = (dt - points[j][0]).total_seconds()
-            if 79200.0 <= age_s <= 93600.0 and (err := abs(age_s - 86400.0)) < best_err:
+            if (err := abs(age_s - 86400.0)) < best_err:
                 best_err, best_delta = err, hpa - points[j][1]
         if best_delta is None: continue
         if d_iso not in date_to_delta or abs(best_delta) > abs(date_to_delta[d_iso]): date_to_delta[d_iso] = round(best_delta, 2)
@@ -347,6 +349,7 @@ def evaluate_n1_statespace(
 
     loo_stable: bool | None = None
     if n_obs >= min_elig:
+        scored_dates = {cd for cd, yv in zip(day_dates, y_seq) if yv is not None}
         ep_groups: dict[str, set[date]] = {}
         for cd, it in resolved.items():
             if isinstance(ep := it.get("synoptic_episode_id"), str) and ep.strip():
@@ -354,6 +357,7 @@ def evaluate_n1_statespace(
         blocks = list(ep_groups.values()) if len(ep_groups) >= 2 else [
             set(day_dates[b:b + 3]) for b in range(0, cal_days, 3)
         ]
+        blocks = [blk for blk in blocks if blk & scored_dates]
         if len(blocks) >= 2:
             sign0, runs, ok = (1 if bd_mean > 0 else (-1 if bd_mean < 0 else 0)), 0, bd_mean != 0.0
             for blk in blocks:

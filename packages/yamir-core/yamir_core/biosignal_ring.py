@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import gzip, io, json, math, os, re, shutil, struct, tempfile
+import bisect, gzip, io, json, math, os, re, shutil, struct, tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import MappingProxyType
@@ -65,7 +65,7 @@ def _check_sid(sid: str) -> str:
     return sid
 
 
-def _validate_ring_root(root_dir: str | Path, *, allow_tmp: bool = True) -> Path:
+def _validate_ring_root(root_dir: str | Path, *, allow_tmp: bool = True, allow_base_dir: bool = False) -> Path:
     raw_str = str(root_dir)
     if not raw_str or "\x00" in raw_str:
         raise ValueError("Invalid ring root path")
@@ -83,7 +83,7 @@ def _validate_ring_root(root_dir: str | Path, *, allow_tmp: bool = True) -> Path
                 raise ValueError(f"Symlink component rejected: {cur}")
     resolved = raw.resolve(strict=False)
     allowed = _ALLOWED_ROOTS + _extra_allowed_roots() + (_TMP_ROOTS if allow_tmp else ())
-    if resolved in (Path("/"), Path.home().resolve(strict=False)) or not any(resolved != b and resolved.is_relative_to(b) for b in allowed):
+    if resolved in (Path("/"), Path.home().resolve(strict=False)) or not any((allow_base_dir or resolved != b) and resolved.is_relative_to(b) for b in allowed):
         raise ValueError(f"Disallowed ring root: {resolved}")
     return resolved
 
@@ -241,8 +241,7 @@ class HotRingStore:
             rows.append([None if v is None else float(v) for v in r])
 
         # Never insert zero-filled rows for BLE gaps; record exact gap_before_ms in metadata.
-        step_ns = max(1, int(round(1e9 / hz)))
-        utc_col = [utc_ns_start + i * step_ns for i in range(len(rows))]
+        utc_col = [utc_ns_start + int(round((i * 1_000_000_000) / hz)) for i in range(len(rows))]
         seq_col = [hw_packet_seq_start + i for i in range(len(rows))]
         gap_ms, hsi_list = float(gap_before_ms), [round(float(x), 4) for x in hsi_precision]
         seg_id = f"{stream}_{len(m['segments']):05d}"
@@ -383,17 +382,31 @@ def export_session_edfd(store_or_root: HotRingStore | str | Path, session_id: st
     out = Path(out_str)
     if out_str in (".", "..") or out_str.rstrip("/").endswith(("/.", "/..")) or out.name in ("", ".", "..") or out.is_symlink():
         raise ValueError(f"Refusing invalid or symlink output: {out}")
-    parent = _validate_ring_root(out.parent, allow_tmp=allow_tmp)
+    parent = _validate_ring_root(out.parent, allow_tmp=allow_tmp, allow_base_dir=True)
     if not parent.exists():
         _ensure_dir_0700(parent)
     out_resolved = parent / out.name
     _, m = store._load(session_id)
     spec, start_dt = MUSE_PRESET_SPECS[str(m["preset"])], _parse_utc(str(m["started_at_utc"]))
     segments, anns = store.read_session_segments(session_id), list(m.get("annotations", []))
+    stream_max_hz: dict[str, float] = {}
+    for seg in segments:
+        st_name = str(seg["stream"])
+        seg_hz = seg.get("sample_rate_hz")
+        if _is_num(seg_hz) and float(seg_hz) > 0.0:
+            hz_val = float(seg_hz)
+            if hz_val > stream_max_hz.get(st_name, 0.0):
+                stream_max_hz[st_name] = hz_val
+
+    def _eff_spr(stream_name: str) -> int:
+        if stream_name in stream_max_hz:
+            return max(1, int(round(stream_max_hz[stream_name])))
+        return int(spec[f"{stream_name}_hz"])
+
     channels = (
-        [(l, "uV", int(spec["eeg_hz"]), "eeg", i) for i, l in enumerate(_EEG_LABELS)]
-        + [(f"OPTICS{i + 1}", "uA", int(spec["optics_hz"]), "optics", i) for i in range(int(spec["optics_channels"]))]
-        + [(l, "g" if l.startswith("ACC") else "dps", int(spec["imu_hz"]), "imu", i) for i, l in enumerate(_IMU_LABELS)]
+        [(l, "uV", _eff_spr("eeg"), "eeg", i) for i, l in enumerate(_EEG_LABELS)]
+        + [(f"OPTICS{i + 1}", "uA", _eff_spr("optics"), "optics", i) for i in range(int(spec["optics_channels"]))]
+        + [(l, "g" if l.startswith("ACC") else "dps", _eff_spr("imu"), "imu", i) for i, l in enumerate(_IMU_LABELS)]
     )
     t0_ns = min((int(s["utc_ns_start"]) for s in segments), default=0)
     buckets: dict[int, dict[str, list[list[float | None]]]] = {}
@@ -401,16 +414,39 @@ def export_session_edfd(store_or_root: HotRingStore | str | Path, session_id: st
         for ts_ns, row in zip(seg["utc_ns"], seg["samples"]):
             buckets.setdefault(max(0, (int(ts_ns) - t0_ns) // 1_000_000_000), {}).setdefault(str(seg["stream"]), []).append(row)
     obs_secs = sorted(buckets)
-    pbounds: list[tuple[float, float]] = []
-    for _, _, _, st, ci in channels:
-        vals = [float(r[ci]) for sec in obs_secs for r in buckets[sec].get(st, []) if ci < len(r) and r[ci] is not None]
-        lo, hi = (min(vals), max(vals)) if vals else (-1.0, 1.0)
-        pbounds.append(_safe_pbounds(lo, hi))
+    chan_lo = [math.inf] * len(channels)
+    chan_hi = [-math.inf] * len(channels)
+    for sec in obs_secs:
+        sec_bucket = buckets[sec]
+        for ci_idx, (_, _, _, st, ci) in enumerate(channels):
+            rows_for_st = sec_bucket.get(st)
+            if not rows_for_st:
+                continue
+            lo = chan_lo[ci_idx]
+            hi = chan_hi[ci_idx]
+            for r in rows_for_st:
+                if ci < len(r) and r[ci] is not None:
+                    v = float(r[ci])
+                    if v < lo:
+                        lo = v
+                    if v > hi:
+                        hi = v
+            chan_lo[ci_idx] = lo
+            chan_hi[ci_idx] = hi
+    pbounds: list[tuple[float, float]] = [
+        _safe_pbounds(-1.0, 1.0) if chan_lo[i] > chan_hi[i] else _safe_pbounds(chan_lo[i], chan_hi[i])
+        for i in range(len(channels))
+    ]
 
     rec_anns: dict[int, list[dict[str, Any]]] = {sec: [] for sec in obs_secs}
     for ann in (anns if obs_secs else []):
-        rec_anns[max((s for s in obs_secs if s <= float(ann["onset_sec"]) + 1e-6), default=obs_secs[0])].append(ann)
-    tal_recs = [b"\x00".join([f"+{_fmt_onset(float(sec))}\x14\x14".encode("ascii")] + [f"+{_fmt_onset(float(a['onset_sec']))}\x14{a['label']}\x14".encode("utf-8") for a in rec_anns[sec]]) for sec in obs_secs]
+        idx = bisect.bisect_right(obs_secs, float(ann["onset_sec"]) + 1e-6)
+        rec_anns[obs_secs[max(0, idx - 1)]].append(ann)
+    def _signed_onset(sec: float) -> str:
+        txt = _fmt_onset(sec)
+        return txt if txt.startswith("-") else f"+{txt}"
+
+    tal_recs = [b"\x00".join([f"+{_fmt_onset(float(sec))}\x14\x14".encode("ascii")] + [f"{_signed_onset(float(a['onset_sec']))}\x14{a['label']}\x14".encode("utf-8") for a in rec_anns[sec]]) for sec in obs_secs]
     ann_len = max(64, max((len(t) + 1 for t in tal_recs), default=64))
     ann_len += ann_len % 2
     labels, dims = [c[0] for c in channels] + ["EDF Annotations"], [c[1] for c in channels] + [""]

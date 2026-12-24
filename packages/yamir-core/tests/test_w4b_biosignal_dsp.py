@@ -155,6 +155,38 @@ class TestW4bBiosignalDsp(unittest.TestCase):
         self.assertEqual(extract_imu_posture_resp_bcg(imu_frag, sample_rate_hz=52.0)["status"], "motion_gated")
         _assert_no_anti_nocebo(self, r_n2)
 
+    def test_fnirs_mbll_scr_stillness_mask_excludes_masked_spikes(self) -> None:
+        rows, _ = _synth_mbll_rows("p1033", fs=64.0, dur_s=40.0)
+        n = len(rows)
+        tail_start = n - 320
+        mask = [i < tail_start for i in range(n)]
+        spiked = [list(r) for r in rows]
+        for i in range(tail_start, n):
+            spiked[i][0] = spiked[i][1] = 10.0
+            spiked[i][2] = spiked[i][3] = 5000.0
+        res = compute_fnirs_mbll_scr(spiked, preset="p1033", sample_rate_hz=64.0, stillness_mask=mask)
+        self.assertEqual((res["status"], res["fnirs_cortical_valid"], res["channel_role"]), ("ok", True, "cortical_scr"))
+        self.assertEqual(len(res["delta_hbo2_cort"]), n)
+        self.assertEqual(len(res["delta_hbr_cort"]), n)
+        unmasked_o2 = [v for i, v in enumerate(res["delta_hbo2_cort"]) if v is not None and mask[i]]
+        all_o2 = [v for v in res["delta_hbo2_cort"] if v is not None]
+        self.assertAlmostEqual(res["mean_delta_hbo2_cort"], round(sum(unmasked_o2) / len(unmasked_o2), 8), places=8)
+        self.assertGreater(abs(res["mean_delta_hbo2_cort"] - (sum(all_o2) / len(all_o2))), 1e-3)
+        _assert_no_anti_nocebo(self, res)
+
+    def test_imu_30s_52hz_performance_and_accuracy(self) -> None:
+        imu = _synth_imu(fs=52.0, dur_s=30.0, gravity=(-1.0, 0.0, 0.0), resp_hz=0.25, bcg_hz=1.0)
+        self.assertEqual(len(imu), 1560)
+        t0 = time.perf_counter()
+        res = extract_imu_posture_resp_bcg(imu, sample_rate_hz=52.0)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        print(f"\n[IMU-OPT] n={len(imu)} elapsed_ms={elapsed_ms:.3f}")
+        self.assertEqual((res["status"], res["posture"]), ("ok", "supine"))
+        self.assertLessEqual(abs(res["resp_rate_bpm"] - 15.0), 2.0)
+        self.assertLessEqual(abs(res["bcg_hr_bpm"] - 60.0), 4.0)
+        self.assertLess(elapsed_ms, 50.0)
+        _assert_no_anti_nocebo(self, res)
+
     def test_exp1_paired_p1035_vs_p1033_benchmark(self) -> None:
         rng, t0, n_epochs = random.Random(20261220), time.perf_counter(), 240
         tp = fp = fn = n2_rem_ok = n2_rem_tot = amb_abstain = amb_tot = legacy_rem = p1035_violations = 0

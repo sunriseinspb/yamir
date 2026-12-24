@@ -75,7 +75,7 @@ def _filtfilt_bandpass(x: Sequence[float], low_hz: float, high_hz: float, fs: fl
     return y[pad : pad + n]
 
 def _detect_peaks(sig: Sequence[float], fs: float, min_dist_s: float, thresh: float) -> list[int]:
-    min_dist, peaks = max(1, int(round(min_dist_s * fs))), []
+    min_dist, peaks = max(1, int(math.ceil(min_dist_s * fs))), []
     for i in range(1, len(sig) - 1):
         v = sig[i]
         if v >= thresh and v >= sig[i - 1] and v > sig[i + 1]:
@@ -167,7 +167,7 @@ def compute_fnirs_mbll_scr(
             return _fnirs_empty("insufficient_data", preset, "cortical_scr")
         c_hbo2, alpha_o2 = r_o2
         c_hbr, alpha_h = r_h
-        valid_o2 = [v for v in c_hbo2 if v is not None]
+        valid_o2 = [v for i, v in enumerate(c_hbo2) if v is not None and (stillness_mask is None or stillness_mask[i])]
         return {
             "status": "ok", "preset": preset, "fnirs_cortical_valid": True, "channel_role": "cortical_scr",
             "delta_hbo2_cort": c_hbo2, "delta_hbr_cort": c_hbr, "alpha_hbo2": round(alpha_o2, 6),
@@ -278,7 +278,11 @@ def extract_imu_posture_resp_bcg(
     b_beats = 0
     for run in runs:
         if len(run) >= int(4.0 * fs):
-            resp_axes = [_filtfilt_bandpass([p[ax] - _mean([q[ax] for q in run]) for p in run], 0.10, 0.50, fs) for ax in range(3)]
+            resp_axes = []
+            for ax in range(3):
+                ax_vals = [p[ax] for p in run]
+                ax_mean = _mean(ax_vals)
+                resp_axes.append(_filtfilt_bandpass([v - ax_mean for v in ax_vals], 0.10, 0.50, fs))
             resp_sig = max(resp_axes, key=_std)
             r_peaks = _detect_peaks(resp_sig, fs, 1.4, max(0.25 * _std(resp_sig), 1e-6))
             r_ints.extend(dt for i in range(1, len(r_peaks)) if 1.5 <= (dt := (r_peaks[i] - r_peaks[i - 1]) / fs) <= 10.0)

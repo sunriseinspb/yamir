@@ -450,24 +450,28 @@ def build_multilayer_day_timeline(
                 prec_clause = " AND LOWER(COALESCE(exposure_precision, 'room_sensor')) != 'city_outdoor'" if "exposure_precision" in env_cols else ""
                 date_pred = "date = ?" if date_col else "substr(observed_at, 1, 10) = ?"
                 env_rows = conn.execute(
-                    f"SELECT observed_at, room, sensor_kind, value_num, unit FROM environment_snapshots WHERE {date_pred} AND value_num IS NOT NULL{prec_clause} ORDER BY observed_at ASC LIMIT 240",
+                    f"SELECT observed_at, room, sensor_kind, value_num, unit FROM environment_snapshots WHERE {date_pred} AND value_num IS NOT NULL{prec_clause} ORDER BY observed_at ASC LIMIT 5000",
                     (date_iso,),
                 ).fetchall()
                 prev_iso = (d_obj - timedelta(days=1)).isoformat()
                 if "value_text" in env_cols and "entity_id" in env_cols:
-                    hum_rows = conn.execute(
-                        f"""
-                        SELECT observed_at
-                        FROM environment_snapshots
-                        WHERE {'date >= ? AND date <= ?' if date_col else 'substr(observed_at, 1, 10) >= ? AND substr(observed_at, 1, 10) <= ?'}
-                          AND sensor_kind = 'climate_mode'
-                          AND LOWER(COALESCE(value_text, '')) = 'on'
-                          AND (LOWER(entity_id) LIKE 'humidifier.%' OR LOWER(entity_id) LIKE '%uvlazhn%')
-                        ORDER BY observed_at ASC
-                        LIMIT 240
-                        """,
-                        (prev_iso, date_iso),
-                    ).fetchall()
+                    hum_rows = list(
+                        reversed(
+                            conn.execute(
+                                f"""
+                                SELECT observed_at
+                                FROM environment_snapshots
+                                WHERE {'date >= ? AND date <= ?' if date_col else 'substr(observed_at, 1, 10) >= ? AND substr(observed_at, 1, 10) <= ?'}
+                                  AND sensor_kind = 'climate_mode'
+                                  AND LOWER(COALESCE(value_text, '')) = 'on'
+                                  AND (LOWER(entity_id) LIKE 'humidifier.%' OR LOWER(entity_id) LIKE '%uvlazhn%')
+                                ORDER BY observed_at DESC
+                                LIMIT 2000
+                                """,
+                                (prev_iso, date_iso),
+                            ).fetchall()
+                        )
+                    )
                     for hr_r in hum_rows:
                         h_raw = str(hr_r["observed_at"] or "").strip()
                         if not h_raw:
@@ -989,7 +993,8 @@ def _is_observation_confirmed_at_home(
     if tag in ("walk", "commute_walk", "workout"):
         return False, "outdoor_or_commute_tag"
 
-    m_day = int(obs.get("minute_of_day") or 720)
+    raw_m = obs.get("minute_of_day")
+    m_day = int(raw_m) if raw_m is not None else 720
     if _calendar_indicates_away(m_day, cal_events):
         return False, "calendar_away_location"
 
@@ -1787,7 +1792,8 @@ def synthesize_day_co_occurrences(
         ov = sm.get("overload_pct")
         fat = sm.get("fatigue_pct")
         if (ov is not None and float(ov) >= 30.0) or (fat is not None and float(fat) >= 35.0):
-            end_m = int(ms.get("end_minute_of_day") or ms["minute_of_day"])
+            raw_end_m = ms.get("end_minute_of_day")
+            end_m = int(raw_end_m) if raw_end_m is not None else int(ms["minute_of_day"])
             post_low = [
                 o for o in low_state_obs if 0 <= int(o["minute_of_day"]) - end_m <= 60
             ]
@@ -1816,7 +1822,8 @@ def synthesize_day_co_occurrences(
 
     # 5. Outdoor weather (low pressure < 1005 hPa or short winter daylight < 450 min) x low energy
     low_pressure_pts = [p for p in outdoor_pts if p.get("pressure_hpa") is not None and float(p["pressure_hpa"]) < 1005.0]
-    short_daylight = float(solar.get("daylight_minutes") or 720.0) < 450.0
+    raw_daylight = solar.get("daylight_minutes")
+    short_daylight = (float(raw_daylight) if raw_daylight is not None else 720.0) < 450.0
     if (low_pressure_pts or short_daylight) and low_state_obs:
         reason_bits: list[str] = []
         if low_pressure_pts:

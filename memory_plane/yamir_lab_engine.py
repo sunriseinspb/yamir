@@ -19,6 +19,7 @@ import math
 from pathlib import Path
 import re
 import sqlite3
+from statistics import median
 from typing import Any, Mapping
 
 from .muse_tracker import _ensure_private_dir
@@ -37,7 +38,10 @@ from .yamir_ingest import _chmod_0600_best_effort
 from .yamir_probe import RED_FLAG_GUIDANCE, detect_text_red_flags, validate_safe_health_db_path
 from .yamir_research import (
     RESEARCH_CONTRACT_ID,
+    _count_ab_switches,
     _ensure_research_schema,
+    _import_n1_statespace,
+    _safe_float,
     create_research_trial,
     log_trial_case,
     read_lab_annotations,
@@ -652,6 +656,16 @@ def arm_trial_timer(
                 timer_id, trial_id, civil_date, kind, action_label_ru, delay_min,
                 armed_at_utc, fire_at_utc, linked_session_id, status, channels_json, updated_at_utc
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'armed', ?, ?)
+            ON CONFLICT(timer_id) DO UPDATE SET
+                civil_date = excluded.civil_date,
+                action_label_ru = excluded.action_label_ru,
+                delay_min = excluded.delay_min,
+                armed_at_utc = excluded.armed_at_utc,
+                fire_at_utc = excluded.fire_at_utc,
+                linked_session_id = excluded.linked_session_id,
+                status = 'armed',
+                channels_json = excluded.channels_json,
+                updated_at_utc = excluded.updated_at_utc
             """,
             (
                 timer_id,
@@ -1357,14 +1371,290 @@ def unstarted_radar_ideas(conn: sqlite3.Connection) -> set[str]:
     )}
 
 
-def _lab_guides(db: Path | str) -> dict[str, dict[str, str]]:
-    entries = read_lab_annotations(db).get("guides")
+def _extract_lab_guides(annotations: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    entries = annotations.get("guides")
     if not isinstance(entries, dict):
         return {}
     fields = ("title", "decision", "why")
     return {key: {k: _clean_text(row[k], max_len=420) for k in fields}
             for key, row in entries.items() if isinstance(row, dict)
             and all(isinstance(row.get(k), str) and row[k].strip() for k in fields)}
+
+
+def _lab_guides(db: Path | str) -> dict[str, dict[str, str]]:
+    return _extract_lab_guides(read_lab_annotations(db))
+
+
+def _format_sensor_session_row(r: sqlite3.Row) -> dict[str, Any]:
+    try:
+        summ = json.loads(r["summary_json"]) if r["summary_json"] else {}
+    except ValueError:
+        summ = {}
+    return {
+        "session_id": str(r["session_id"]),
+        "date": str(r["date"])[:10],
+        "device_family": str(r["device_family"]),
+        "source_id": str(r["source_id"]),
+        "device_name": str(r["device_name"]),
+        "template_id": str(r["template_id"] or "session"),
+        "hypothesis_id": str(r["hypothesis_id"]) if r["hypothesis_id"] else None,
+        "trial_id": str(r["trial_id"]) if r["trial_id"] else None,
+        "started_at": str(r["started_at"]),
+        "ended_at": str(r["ended_at"]),
+        "duration_min": round(float(r["duration_seconds"] or 0.0) / 60.0, 1),
+        "clean_pct": round(float(r["clean_pct"]), 1) if r["clean_pct"] is not None else None,
+        "recording_status": str(r["recording_status"]),
+        "summary": summ if isinstance(summ, dict) else {},
+    }
+
+
+def _format_muse_session_row(r: sqlite3.Row) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        flags = json.loads(r["quality_flags_json"]) if r["quality_flags_json"] else []
+    except ValueError:
+        flags = []
+    sid = str(r["session_id"])
+    dur_min = round(float(r["duration_seconds"]) / 60.0, 1)
+    cov_pct = round(float(r["eeg_coverage_pct"]), 1) if r["eeg_coverage_pct"] is not None else None
+    muse_item = {
+        "session_id": sid,
+        "date": str(r["date"])[:10],
+        "device": str(r["device"]),
+        "label": str(r["label"]),
+        "duration_min": dur_min,
+        "recording_status": str(r["recording_status"]),
+        "eeg_samples": int(r["eeg_samples"] or 0),
+        "optics_samples": int(r["optics_samples"] or 0),
+        "eeg_coverage_pct": cov_pct,
+        "has_optics": int(r["optics_samples"] or 0) > 0,
+        "quality_flags": flags if isinstance(flags, list) else [],
+    }
+    sensor_item = {
+        "session_id": sid,
+        "date": str(r["date"])[:10],
+        "device_family": "muse_athena",
+        "source_id": "muse_athena",
+        "device_name": str(r["device"]),
+        "template_id": str(r["label"] or "session"),
+        "hypothesis_id": None,
+        "trial_id": None,
+        "started_at": str(r["started_at"]),
+        "ended_at": str(r["ended_at"]),
+        "duration_min": dur_min,
+        "clean_pct": None,
+        "eeg_coverage_pct": cov_pct,
+        "recording_status": str(r["recording_status"]),
+        "summary": {},
+    }
+    return muse_item, sensor_item
+
+
+def _format_cognitive_assessment_row(r: sqlite3.Row) -> dict[str, Any]:
+    try:
+        am = json.loads(r["metrics_json"]) if r["metrics_json"] else {}
+    except ValueError:
+        am = {}
+    return {
+        "assessment_id": str(r["assessment_id"]),
+        "date": str(r["date"])[:10],
+        "kind": str(r["kind"]),
+        "measured_at": str(r["measured_at"]),
+        "linked_session_id": str(r["linked_session_id"]) if r["linked_session_id"] else None,
+        "linked_trial_id": str(r["linked_trial_id"]) if r["linked_trial_id"] else None,
+        "primary_score": round(float(r["primary_score"]), 2),
+        "primary_unit": str(r["primary_unit"]),
+        "metrics": am if isinstance(am, dict) else {},
+        "source_id": str(r["source_id"]),
+    }
+
+
+def _query_sensor_and_cognitive_ro(
+    conn: sqlite3.Connection,
+    *,
+    sensor_limit: int,
+    muse_limit: int,
+    cognitive_limit: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    muse_sessions: list[dict[str, Any]] = []
+    sensor_sessions: list[dict[str, Any]] = []
+    cognitive_assessments: list[dict[str, Any]] = []
+    seen_sensor_ids: set[str] = set()
+
+    if _table_exists(conn, "sensor_sessions"):
+        for r in conn.execute(
+            """
+            SELECT session_id, date, device_family, source_id, device_name,
+                   template_id, hypothesis_id, trial_id, started_at, ended_at,
+                   duration_seconds, clean_pct, recording_status, summary_json
+            FROM sensor_sessions
+            ORDER BY started_at DESC
+            LIMIT ?
+            """,
+            (sensor_limit,),
+        ).fetchall():
+            item = _format_sensor_session_row(r)
+            seen_sensor_ids.add(item["session_id"])
+            sensor_sessions.append(item)
+
+    if _table_exists(conn, "muse_sessions"):
+        for r in conn.execute(
+            """
+            SELECT session_id, date, device, preset, label, started_at, ended_at,
+                   duration_seconds, recording_status, eeg_samples, optics_samples,
+                   motion_samples, eeg_coverage_pct, quality_flags_json
+            FROM muse_sessions
+            ORDER BY started_at DESC
+            LIMIT ?
+            """,
+            (muse_limit,),
+        ).fetchall():
+            muse_item, fallback_sensor = _format_muse_session_row(r)
+            muse_sessions.append(muse_item)
+            sid = fallback_sensor["session_id"]
+            if sid not in seen_sensor_ids:
+                seen_sensor_ids.add(sid)
+                sensor_sessions.append(fallback_sensor)
+
+    sensor_sessions.sort(key=lambda item: str(item.get("started_at") or ""), reverse=True)
+
+    if _table_exists(conn, "cognitive_assessments"):
+        for r in conn.execute(
+            """
+            SELECT assessment_id, date, kind, measured_at, linked_session_id,
+                   linked_trial_id, primary_score, primary_unit, metrics_json, source_id
+            FROM cognitive_assessments
+            ORDER BY measured_at DESC
+            LIMIT ?
+            """,
+            (cognitive_limit,),
+        ).fetchall():
+            cognitive_assessments.append(_format_cognitive_assessment_row(r))
+
+    return sensor_sessions, muse_sessions, cognitive_assessments
+
+
+def _summarize_trial_review(
+    trial: Mapping[str, Any],
+    cases: list[Mapping[str, Any]],
+    *,
+    unverified: Mapping[str, Any],
+    state_space_fn: Any | None,
+) -> dict[str, Any]:
+    """Build the Lab Hub trial review dict identically to `review_research_trial` without extra I/O."""
+    action_scores: list[float] = []
+    comparison_scores: list[float] = []
+    arm_sequence: list[str] = []
+    skipped_count = 0
+    not_comparable_count = 0
+    ss_cases: list[dict[str, Any]] = []
+
+    for c in cases:
+        status = str(c["execution_status"])
+        arm = str(c["planned_arm"])
+        score = _safe_float(c["outcome_score"])
+        cid = c.get("case_id")
+        if score == 4 and cid is not None and unverified.get(cid) == c.get("updated_at"):
+            score = None
+        ss_cases.append(
+            {
+                "case_date": str(c["case_date"]),
+                "planned_arm": arm,
+                "execution_status": status,
+                "outcome_score": score,
+            }
+        )
+        if status == "skipped":
+            skipped_count += 1
+            continue
+        if status == "planned":
+            continue
+        if status in ("not_comparable", "partial"):
+            not_comparable_count += 1
+            continue
+        if score is None:
+            continue
+        if arm == "action" and status == "performed":
+            action_scores.append(score)
+            arm_sequence.append("action")
+        elif arm == "comparison" and status == "performed":
+            comparison_scores.append(score)
+            arm_sequence.append("comparison")
+        else:
+            not_comparable_count += 1
+
+    eligible_scored = len(action_scores) + len(comparison_scores)
+    switches = _count_ab_switches(arm_sequence)
+    min_eligible = int(trial["min_eligible_cases"])
+    min_arm = int(trial["min_per_arm"])
+
+    median_action = round(float(median(action_scores)), 2) if action_scores else None
+    median_comparison = round(float(median(comparison_scores)), 2) if comparison_scores else None
+    delta = (
+        round(median_action - median_comparison, 2)
+        if median_action is not None and median_comparison is not None
+        else None
+    )
+
+    personal_confidence = "C1"
+    if trial["status"] == "stopped_by_owner":
+        verdict = "stopped_by_owner"
+        summary_ru = "Исследование закрыто владельцем без вывода — это нормальный исход по правилу остановки."
+    elif not_comparable_count > eligible_scored and eligible_scored > 0:
+        verdict = "not_comparable"
+        summary_ru = "Слишком много несопоставимых случаев; условия дней заметно различались."
+    elif eligible_scored < min_eligible or len(action_scores) < min_arm or len(comparison_scores) < min_arm:
+        verdict = "insufficient"
+        summary_ru = (
+            f"Пока недостаточно сопоставимых случаев с исходом "
+            f"(действие: {len(action_scores)}/{min_arm}, сравнение: {len(comparison_scores)}/{min_arm}, "
+            f"всего: {eligible_scored}/{min_eligible}). Вывод делать рано."
+        )
+    elif delta is not None and abs(delta) < 0.5:
+        verdict = "no_clear_difference"
+        personal_confidence = "C2"
+        summary_ru = (
+            f"Устойчивого различия пока не видно (медиана с действием {median_action} "
+            f"против сравнения {median_comparison}, разница {delta:+.2f})."
+        )
+    else:
+        verdict = "tentative_difference"
+        if len(action_scores) >= 5 and len(comparison_scores) >= 5 and switches >= 2:
+            personal_confidence = "C3"
+        else:
+            personal_confidence = "C2"
+        direction = "выше" if (delta or 0.0) > 0 else "ниже"
+        summary_ru = (
+            f"Заметно предварительное различие ({personal_confidence}): медиана исхода с действием "
+            f"({median_action}) {direction}, чем в сравнении ({median_comparison}, {delta:+.2f}). "
+            f"Это не доказательство причинности — стоит решить, продолжать ли эксперимент или изменить план."
+        )
+
+    state_space_res = (
+        state_space_fn(ss_cases, min_eligible_cases=min_eligible, min_per_arm=min_arm)
+        if state_space_fn is not None
+        else None
+    )
+    if state_space_res is not None and trial["status"] == "stopped_by_owner":
+        state_space_res = {
+            **state_space_res,
+            "verdict": "stopped_by_owner",
+            "suppressed_by_owner_stop": True,
+        }
+
+    return {
+        "verdict": verdict,
+        "verdict_ru": summary_ru or "Накапливаем наблюдения",
+        "personal_support": personal_confidence,
+        "action_performed": len(action_scores),
+        "comparison_performed": len(comparison_scores),
+        "skipped": skipped_count,
+        "total_cases": len(cases),
+        "eligible_scored": eligible_scored,
+        "median_action": median_action,
+        "median_comparison": median_comparison,
+        "delta": delta,
+        "state_space": state_space_res,
+    }
 
 
 def get_full_lab_payload(
@@ -1454,128 +1744,12 @@ def get_full_lab_payload(
                         card["abstract_source_db"] = data.get("abstract_source_db")
                         live_radar_rows.append(card)
 
-            seen_sensor_ids: set[str] = set()
-            if _table_exists(conn, "sensor_sessions"):
-                for r in conn.execute(
-                    """
-                    SELECT session_id, date, device_family, source_id, device_name,
-                           template_id, hypothesis_id, trial_id, started_at, ended_at,
-                           duration_seconds, clean_pct, recording_status, summary_json
-                    FROM sensor_sessions
-                    ORDER BY started_at DESC
-                    LIMIT 40
-                    """
-                ).fetchall():
-                    try:
-                        summ = json.loads(r["summary_json"]) if r["summary_json"] else {}
-                    except ValueError:
-                        summ = {}
-                    sid = str(r["session_id"])
-                    seen_sensor_ids.add(sid)
-                    sensor_sessions.append(
-                        {
-                            "session_id": sid,
-                            "date": str(r["date"])[:10],
-                            "device_family": str(r["device_family"]),
-                            "source_id": str(r["source_id"]),
-                            "device_name": str(r["device_name"]),
-                            "template_id": str(r["template_id"] or "session"),
-                            "hypothesis_id": str(r["hypothesis_id"]) if r["hypothesis_id"] else None,
-                            "trial_id": str(r["trial_id"]) if r["trial_id"] else None,
-                            "started_at": str(r["started_at"]),
-                            "ended_at": str(r["ended_at"]),
-                            "duration_min": round(float(r["duration_seconds"] or 0.0) / 60.0, 1),
-                            "clean_pct": round(float(r["clean_pct"]), 1) if r["clean_pct"] is not None else None,
-                            "recording_status": str(r["recording_status"]),
-                            "summary": summ if isinstance(summ, dict) else {},
-                        }
-                    )
-
-            if _table_exists(conn, "muse_sessions"):
-                for r in conn.execute(
-                    """
-                    SELECT session_id, date, device, preset, label, started_at, ended_at,
-                           duration_seconds, recording_status, eeg_samples, optics_samples,
-                           motion_samples, eeg_coverage_pct, quality_flags_json
-                    FROM muse_sessions
-                    ORDER BY started_at DESC
-                    LIMIT 30
-                    """
-                ).fetchall():
-                    try:
-                        flags = json.loads(r["quality_flags_json"]) if r["quality_flags_json"] else []
-                    except ValueError:
-                        flags = []
-                    sid = str(r["session_id"])
-                    dur_min = round(float(r["duration_seconds"]) / 60.0, 1)
-                    cov_pct = round(float(r["eeg_coverage_pct"]), 1) if r["eeg_coverage_pct"] is not None else None
-                    muse_sessions.append(
-                        {
-                            "session_id": sid,
-                            "date": str(r["date"])[:10],
-                            "device": str(r["device"]),
-                            "label": str(r["label"]),
-                            "duration_min": dur_min,
-                            "recording_status": str(r["recording_status"]),
-                            "eeg_samples": int(r["eeg_samples"] or 0),
-                            "optics_samples": int(r["optics_samples"] or 0),
-                            "eeg_coverage_pct": cov_pct,
-                            "has_optics": int(r["optics_samples"] or 0) > 0,
-                            "quality_flags": flags if isinstance(flags, list) else [],
-                        }
-                    )
-                    if sid not in seen_sensor_ids:
-                        seen_sensor_ids.add(sid)
-                        sensor_sessions.append(
-                            {
-                                "session_id": sid,
-                                "date": str(r["date"])[:10],
-                                "device_family": "muse_athena",
-                                "source_id": "muse_athena",
-                                "device_name": str(r["device"]),
-                                "template_id": str(r["label"] or "session"),
-                                "hypothesis_id": None,
-                                "trial_id": None,
-                                "started_at": str(r["started_at"]),
-                                "ended_at": str(r["ended_at"]),
-                                "duration_min": dur_min,
-                                "clean_pct": None,
-                                "eeg_coverage_pct": cov_pct,
-                                "recording_status": str(r["recording_status"]),
-                                "summary": {},
-                            }
-                        )
-
-            sensor_sessions.sort(key=lambda item: str(item.get("started_at") or ""), reverse=True)
-
-            if _table_exists(conn, "cognitive_assessments"):
-                for r in conn.execute(
-                    """
-                    SELECT assessment_id, date, kind, measured_at, linked_session_id,
-                           linked_trial_id, primary_score, primary_unit, metrics_json, source_id
-                    FROM cognitive_assessments
-                    ORDER BY measured_at DESC
-                    LIMIT 30
-                    """
-                ).fetchall():
-                    try:
-                        am = json.loads(r["metrics_json"]) if r["metrics_json"] else {}
-                    except ValueError:
-                        am = {}
-                    cognitive_assessments.append(
-                        {
-                            "assessment_id": str(r["assessment_id"]),
-                            "date": str(r["date"])[:10],
-                            "kind": str(r["kind"]),
-                            "measured_at": str(r["measured_at"]),
-                            "linked_session_id": str(r["linked_session_id"]) if r["linked_session_id"] else None,
-                            "linked_trial_id": str(r["linked_trial_id"]) if r["linked_trial_id"] else None,
-                            "primary_score": round(float(r["primary_score"]), 2),
-                            "primary_unit": str(r["primary_unit"]),
-                            "metrics": am if isinstance(am, dict) else {},
-                            "source_id": str(r["source_id"]),
-                        }
-                    )
+            sensor_sessions, muse_sessions, cognitive_assessments = _query_sensor_and_cognitive_ro(
+                conn,
+                sensor_limit=40,
+                muse_limit=30,
+                cognitive_limit=30,
+            )
 
             if _table_exists(conn, "research_trials"):
                 for r in conn.execute(
@@ -1624,7 +1798,8 @@ def get_full_lab_payload(
             }
         )
 
-    guides = _lab_guides(live_db_path) if eff_locale == "ru" and live_db_path else {}
+    annotations = read_lab_annotations(live_db_path) if live_db_path else {}
+    guides = _extract_lab_guides(annotations) if eff_locale == "ru" else {}
     for item in merged_radar:
         if item["item_id"] in guides:
             item["lab_guide"] = guides[item["item_id"]]
@@ -1637,67 +1812,87 @@ def get_full_lab_payload(
 
     # Only the day, condition and verified score are required for the local results chart.
     chart_rows: dict[str, list[dict[str, Any]]] = {}
-    excluded = read_lab_annotations(live_db_path).get("unverified_fours") if live_db_path else {}
+    cases_by_trial: dict[str, list[dict[str, Any]]] = {}
+    excluded = annotations.get("unverified_fours")
     if not isinstance(excluded, dict):
         excluded = {}
     today_cases: dict[str, dict[str, Any]] = {}
     ping_prefs_map: dict[str, dict[str, Any]] = {}
     active_timers_map: dict[str, dict[str, Any]] = {}
+    target_iso = target_date.isoformat()
+    trial_ids = [str(t["trial_id"]) for t in trials_raw]
     conn_c = _open_ro(live_db_path)
     try:
         ping_prefs_map = _load_trial_ping_prefs_ro(conn_c)
         active_timers_map = _load_active_timers_map_ro(
             conn_c,
-            civil_date=target_date.isoformat(),
+            civil_date=target_iso,
             tz_offset_minutes=tz_offset_minutes,
         )
-        if conn_c is not None and _table_exists(conn_c, "research_trial_cases"):
-            cols = {r[1] for r in conn_c.execute("PRAGMA table_info(research_trial_cases)")}
-            if {"case_id", "updated_at"} <= cols:
-                for trial in trials_raw:
-                    tid = str(trial["trial_id"])
-                    series = []
-                    for row in conn_c.execute(
-                        "SELECT case_id, case_date, planned_arm, execution_status, outcome_score, updated_at "
-                        "FROM research_trial_cases WHERE trial_id = ? ORDER BY case_date", (tid,)
-                    ):
-                        status, arm, score = row["execution_status"], row["planned_arm"], row["outcome_score"]
-                        if (status != "performed" or arm not in ("action", "comparison")
-                                or (score == 4 and excluded.get(row["case_id"]) == row["updated_at"])):
-                            score = None
-                        series.append({"date": row["case_date"], "arm": arm, "status": status, "score": score})
-                    chart_rows[tid] = series
-            for r in conn_c.execute(
-                """
-                SELECT trial_id, planned_arm, execution_status, outcome_score, outcome_note
-                FROM research_trial_cases
-                WHERE case_date = ?
-                """,
-                (target_date.isoformat(),),
+        if conn_c is not None and trial_ids and _table_exists(conn_c, "research_trial_cases"):
+            cols = {str(r[1]) for r in conn_c.execute("PRAGMA table_info(research_trial_cases)")}
+            has_chart_cols = {"case_id", "updated_at"} <= cols
+            has_note_col = "outcome_note" in cols
+            select_cols = ["trial_id", "case_date", "planned_arm", "execution_status", "outcome_score"]
+            if has_chart_cols:
+                select_cols.extend(["case_id", "updated_at"])
+            if has_note_col:
+                select_cols.append("outcome_note")
+            placeholders = ",".join("?" for _ in trial_ids)
+            for row in conn_c.execute(
+                f"SELECT {', '.join(select_cols)} FROM research_trial_cases "
+                f"WHERE trial_id IN ({placeholders}) ORDER BY case_date ASC",
+                tuple(trial_ids),
             ).fetchall():
-                today_cases[str(r["trial_id"])] = {
-                    "planned_arm": str(r["planned_arm"]),
-                    "execution_status": str(r["execution_status"]),
-                    "outcome_score": float(r["outcome_score"]) if r["outcome_score"] is not None else None,
-                    "outcome_note": str(r["outcome_note"]) if r["outcome_note"] else None,
-                }
+                tid = str(row["trial_id"])
+                status = row["execution_status"]
+                arm = row["planned_arm"]
+                raw_score = row["outcome_score"]
+                cid = row["case_id"] if has_chart_cols else None
+                upd = row["updated_at"] if has_chart_cols else None
+                cases_by_trial.setdefault(tid, []).append(
+                    {
+                        "case_id": cid,
+                        "case_date": row["case_date"],
+                        "planned_arm": arm,
+                        "execution_status": status,
+                        "outcome_score": raw_score,
+                        "updated_at": upd,
+                    }
+                )
+                if has_chart_cols:
+                    chart_score = raw_score
+                    if (status != "performed" or arm not in ("action", "comparison")
+                            or (chart_score == 4 and excluded.get(cid) == upd)):
+                        chart_score = None
+                    chart_rows.setdefault(tid, []).append(
+                        {"date": row["case_date"], "arm": arm, "status": status, "score": chart_score}
+                    )
+                if str(row["case_date"]) == target_iso:
+                    note_val = row["outcome_note"] if has_note_col else None
+                    today_cases[tid] = {
+                        "planned_arm": str(arm),
+                        "execution_status": str(status),
+                        "outcome_score": float(raw_score) if raw_score is not None else None,
+                        "outcome_note": str(note_val) if note_val else None,
+                    }
     finally:
         if conn_c is not None:
             conn_c.close()
 
+    state_space_fn = _import_n1_statespace()
     trials_enriched: list[dict[str, Any]] = []
     for t in trials_raw:
         tid = str(t["trial_id"])
         t["is_radar_idea"] = tid in ideas
         if tid in guides:
             t["lab_guide"] = guides[tid]
-        rev: dict[str, Any] = {}
-        try:
-            rev = review_research_trial(live_db_path, trial_id=tid)
-        except (ValidationError, sqlite3.Error):
-            rev = {}
-        rc = rev.get("counts") or {}
-        rm = rev.get("metrics") or {}
+        review_summary = _summarize_trial_review(
+            t,
+            cases_by_trial.get(tid, []),
+            unverified=excluded,
+            state_space_fn=state_space_fn,
+        )
         pref = ping_prefs_map.get(tid) or {}
         inferred = infer_trial_execution_profile(
             str(t.get("question") or ""),
@@ -1734,20 +1929,7 @@ def get_full_lab_payload(
                 "snooze_minutes": eff_snooze_min,
                 "today_case": today_cases.get(tid),
                 "case_series": chart_rows.get(tid, []),
-                "review": {
-                    "verdict": rev.get("verdict", "insufficient"),
-                    "verdict_ru": rev.get("summary_ru") or "Накапливаем наблюдения",
-                    "personal_support": rev.get("personal_evidence_level", "C1"),
-                    "action_performed": int(rc.get("action_scored", 0)),
-                    "comparison_performed": int(rc.get("comparison_scored", 0)),
-                    "skipped": int(rc.get("skipped_count", 0)),
-                    "total_cases": int(rc.get("total_cases_logged", 0)),
-                    "eligible_scored": int(rc.get("eligible_scored_cases", 0)),
-                    "median_action": rm.get("median_action"),
-                    "median_comparison": rm.get("median_comparison"),
-                    "delta": rm.get("delta_action_minus_comparison"),
-                    "state_space": rev.get("state_space"),
-                },
+                "review": review_summary,
             }
         )
 
@@ -1815,17 +1997,26 @@ def list_sensor_sessions_ro(
 ) -> dict[str, Any]:
     """Lightweight read-only multi-device SensorLab sessions + cognitive assessments payload."""
     cap = max(1, min(100, int(limit)))
-    payload = get_full_lab_payload(
-        live_db_path=live_db_path,
-        target_date=datetime.now(timezone.utc).date(),
-        limit=10,
-    )
+    sensor_sessions: list[dict[str, Any]] = []
+    cognitive_assessments: list[dict[str, Any]] = []
+    conn = _open_ro(live_db_path)
+    try:
+        if conn is not None:
+            sensor_sessions, _muse_sessions, cognitive_assessments = _query_sensor_and_cognitive_ro(
+                conn,
+                sensor_limit=cap,
+                muse_limit=cap,
+                cognitive_limit=cap,
+            )
+    finally:
+        if conn is not None:
+            conn.close()
     return {
         "ok": True,
         "not_a_diagnosis": True,
         "generated_at": utc_now_iso(),
-        "sensor_sessions": (payload.get("sensor_sessions") or [])[:cap],
-        "cognitive_assessments": (payload.get("cognitive_assessments") or [])[:cap],
+        "sensor_sessions": sensor_sessions[:cap],
+        "cognitive_assessments": cognitive_assessments[:cap],
     }
 
 

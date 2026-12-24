@@ -603,18 +603,25 @@ def _compute_remind_utc(
         coverage, blocks = calendar_blocks_ro(live_db_path, plan_date, loc_now)
         if coverage not in ("synced", "local_only"):
             raise ValidationError("Calendar window unavailable, choose a fixed time or delay")
+        sorted_blocks = sorted((int(s), int(e)) for s, e, _ in blocks if int(e) > int(s))
+        merged: list[tuple[int, int]] = []
+        for s, e in sorted_blocks:
+            if merged and s <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+            else:
+                merged.append((s, e))
         midnight = datetime(d_obj.year, d_obj.month, d_obj.day, tzinfo=tz)
         target_loc = midnight + timedelta(hours=10)
         if d_obj == loc_now.date():
             minute = loc_now.hour * 60 + loc_now.minute
-            active_end = max((e for s, e, _ in blocks if s <= minute < e), default=None)
+            active_end = max((e for s, e in merged if s <= minute < e), default=None)
             if active_end is not None:
                 target_loc = midnight + timedelta(minutes=active_end + 5)
             else:
                 delay = int(delay_min) if delay_min is not None and 5 <= int(delay_min) <= 180 else 30
                 target_loc = loc_now + timedelta(minutes=delay)
         # A delay or the five-minute buffer may itself land inside a later block.
-        for start, end, _ in blocks:
+        for start, end in merged:
             if midnight + timedelta(minutes=start) <= target_loc < midnight + timedelta(minutes=end):
                 target_loc = midnight + timedelta(minutes=end + 5)
         if target_loc <= loc_now or target_loc >= midnight + timedelta(minutes=_WORKDAY_END):
@@ -765,21 +772,13 @@ def mutate_plan_step(
     rem_utc_new: str | None = None
     rem_hhmm_new: str | None = None
     remind_mode_new = "none"
+    delay_int: int | None = None
     if action == "remind":
         remind_mode_new = str(payload.get("remind_mode") or "delay_min").strip().lower()
         if remind_mode_new not in PLAN_REMIND_MODES:
             raise ValidationError(f"Unsupported remind_mode: {remind_mode_new!r}")
         raw_delay = payload.get("delay_min")
         delay_int = int(raw_delay) if (raw_delay is not None and raw_delay != "" and not isinstance(raw_delay, bool)) else None
-        rem_utc_new, rem_hhmm_new = _compute_remind_utc(
-            plan_date=plan_date,
-            remind_mode=remind_mode_new,
-            remind_local_hhmm=payload.get("remind_local_hhmm"),
-            delay_min=delay_int,
-            tz_offset_minutes=tz_offset_minutes,
-            now_utc=eff_now,
-            live_db_path=resolved,
-        )
 
     eff_linked_trial: str | None = linked_trial_id
     eff_linked_item: str | None = linked_item_id
@@ -804,6 +803,17 @@ def mutate_plan_step(
             eff_linked_trial = eff_linked_trial or (str(existing["linked_trial_id"]) if existing["linked_trial_id"] else None)
             eff_linked_item = eff_linked_item or (str(existing["linked_item_id"]) if existing["linked_item_id"] else None)
             source_tag = str(existing["source"] or source_tag)
+
+        if action == "remind":
+            rem_utc_new, rem_hhmm_new = _compute_remind_utc(
+                plan_date=eff_plan_date,
+                remind_mode=remind_mode_new,
+                remind_local_hhmm=payload.get("remind_local_hhmm"),
+                delay_min=delay_int,
+                tz_offset_minutes=tz_offset_minutes,
+                now_utc=eff_now,
+                live_db_path=resolved,
+            )
 
         if action in ("done", "undo", "dismiss"):
             new_st = {"done": "done", "undo": "pending", "dismiss": "dismissed"}[action]

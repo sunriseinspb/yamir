@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import socket
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -19,6 +20,7 @@ from yamir_core import (
     evaluate_r01q_trials,
     get_demo_timeline,
     get_demo_today_snapshot,
+    init_yamir_schema,
     seed_demo_database,
 )
 from yamir_core.cli import build_demo_handler, create_demo_server
@@ -207,6 +209,56 @@ class TestYamirCoreMIT(unittest.TestCase):
         self.assertEqual(glu_mm["optimum_verdict"], "unit_mismatch_needs_review")
         self.assertEqual(glu_mm["lab_verdict"], "unverified_unit")
         self.assertNotIn("homa_ir", labs_mm["derived_ratios"])
+
+    def test_sleep_pressure_and_primary_src_baseline_binding(self) -> None:
+        target = date.fromisoformat(DEFAULT_DEMO_ANCHOR_DATE)
+
+        def _insert_sleep(db_p: Path, rows: list[tuple[date, str, float]]) -> None:
+            init_yamir_schema(db_p)
+            conn = sqlite3.connect(str(db_p))
+            try:
+                for idx, (d_obj, src, val) in enumerate(rows):
+                    d_iso = d_obj.isoformat()
+                    ts = f"{d_iso}T08:00:00Z"
+                    conn.execute(
+                        "INSERT INTO health_daily_metrics VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (f"k-{idx}-{src}-{d_iso}", d_iso, "sleep_duration_minutes", val, "min", src, src, ts, ts, "dlv"),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+
+        # 5 historical chest_strap rows in [target - 30, target - 7] + 7 recent wearable_watch rows in [target - 6, target]
+        rows_5 = [(target - timedelta(days=30 - i), "chest_strap", 420.0) for i in range(5)]
+        rows_5 += [(target - timedelta(days=i), "wearable_watch", 450.0) for i in range(7)]
+        db_5 = Path(self._tmp.name) / "sleep_5.db"
+        _insert_sleep(db_5, rows_5)
+        snap_5 = get_demo_today_snapshot(db_5, target_date=DEFAULT_DEMO_ANCHOR_DATE)
+        self.assertEqual(snap_5["biophysics"]["sleep_pressure"]["missing_nights"], 0)
+
+        # 7 historical chest_strap rows strictly force slp_base["source_id"] == "chest_strap" (7 > 6 in A-033 window);
+        # because chest_strap is absent in recent_sleep, sleep_pressure must fall back to wearable_watch (0 missing nights)
+        rows_7 = [(target - timedelta(days=30 - i), "chest_strap", 420.0) for i in range(7)]
+        rows_7 += [(target - timedelta(days=i), "wearable_watch", 450.0) for i in range(7)]
+        db_7 = Path(self._tmp.name) / "sleep_7.db"
+        _insert_sleep(db_7, rows_7)
+        base_7 = compute_a033_baselines(db_7, target_date=DEFAULT_DEMO_ANCHOR_DATE)["baselines"]["sleep_duration_minutes"]
+        self.assertEqual(base_7["source_id"], "chest_strap")
+        self.assertEqual(base_7["status"], "abstention")
+        snap_7 = get_demo_today_snapshot(db_7, target_date=DEFAULT_DEMO_ANCHOR_DATE)
+        self.assertEqual(snap_7["biophysics"]["sleep_pressure"]["missing_nights"], 0)
+
+        # Eligible higher-count baseline source present on target_date must not emit source_mismatch against itself
+        rows_el = [(target - timedelta(days=30 - i), "chest_strap", 430.0) for i in range(24)]
+        rows_el.append((target, "chest_strap", 430.0))
+        rows_el += [(target - timedelta(days=i), "wearable_watch", 450.0) for i in range(7)]
+        db_el = Path(self._tmp.name) / "sleep_el.db"
+        _insert_sleep(db_el, rows_el)
+        snap_el = get_demo_today_snapshot(db_el, target_date=DEFAULT_DEMO_ANCHOR_DATE)
+        slp_card = next(c for c in snap_el["metrics_cards"] if c["metric"] == "sleep_duration_minutes")
+        self.assertEqual(slp_card["source_id"], "chest_strap")
+        self.assertEqual(slp_card["position"], "in_corridor")
+        self.assertIn("wearable_watch", slp_card["secondary_sources"])
 
 
 if __name__ == "__main__":

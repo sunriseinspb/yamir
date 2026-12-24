@@ -22,6 +22,7 @@ from bisect import bisect_right
 from collections import defaultdict
 import csv
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import gzip
 import hashlib
 import io
@@ -73,12 +74,20 @@ _HAE_METRIC_ALIASES: dict[str, str] = {
 }
 
 _SOURCE_SLUG_RE = re.compile(r"[^a-z0-9._-]+")
+_COMPACT_TZ_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s*([+-]\d{2})(\d{2})$"
+)
 _MM_TS_FORMATS: tuple[str, ...] = (
     "%Y-%m-%d %H:%M:%S.%f",
     "%Y-%m-%d %H:%M:%S",
     "%Y/%m/%d %H:%M:%S.%f",
     "%Y/%m/%d %H:%M:%S",
 )
+
+
+@lru_cache(maxsize=64)
+def _tz_for_offset(tz_offset_minutes: int) -> timezone:
+    return timezone(timedelta(minutes=tz_offset_minutes))
 
 
 def _safe_float(value: Any) -> float | None:
@@ -109,22 +118,20 @@ def _parse_flexible_datetime(raw: Any, *, tz_offset_minutes: int = 180) -> datet
     if not isinstance(raw, str) or not raw.strip():
         return None
     text = raw.strip()
-    local_tz = timezone(timedelta(minutes=tz_offset_minutes))
+    local_tz = _tz_for_offset(tz_offset_minutes)
 
-    iso_candidate = text[:-1] + "+00:00" if text.endswith("Z") else text
-    m_compact_tz = re.match(
-        r"^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s*([+-]\d{2})(\d{2})$",
-        iso_candidate,
-    )
-    if m_compact_tz:
-        iso_candidate = f"{m_compact_tz.group(1)}{m_compact_tz.group(2)}:{m_compact_tz.group(3)}"
-    try:
-        parsed = datetime.fromisoformat(iso_candidate)
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            return parsed.replace(tzinfo=local_tz)
-        return parsed.astimezone(local_tz)
-    except ValueError:
-        pass
+    if "/" not in text:
+        iso_candidate = text[:-1] + "+00:00" if text.endswith("Z") else text
+        m_compact_tz = _COMPACT_TZ_RE.match(iso_candidate)
+        if m_compact_tz:
+            iso_candidate = f"{m_compact_tz.group(1)}{m_compact_tz.group(2)}:{m_compact_tz.group(3)}"
+        try:
+            parsed = datetime.fromisoformat(iso_candidate)
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                return parsed.replace(tzinfo=local_tz)
+            return parsed.astimezone(local_tz)
+        except ValueError:
+            pass
 
     for fmt in _MM_TS_FORMATS:
         try:
@@ -807,7 +814,7 @@ def ingest_health_auto_export_payload(
             if metric_name == "heart_rate_bpm_minute":
                 minute_dt = dt.replace(second=0, microsecond=0)
                 minute_iso = minute_dt.isoformat()
-                dedup_key = hashlib.sha256(f"hr|{source_id}|{minute_iso}".encode("utf-8")).hexdigest()
+                dedup_key = hashlib.sha256(f"hr|{source_id}|{sample_minute_utc}".encode("utf-8")).hexdigest()
                 hr_rows.append(
                     (
                         dedup_key,
@@ -960,10 +967,10 @@ def ingest_health_auto_export_payload(
                     SET qty = ?, available_at = ?, delivery_id = ?, interval_seconds = ?
                     WHERE interval_key = ? AND (
                         (interval_seconds IS ? AND qty < ?)
-                        OR (interval_seconds IS NULL AND ? = 60)
+                        OR (interval_seconds IS NULL AND ? = 60 AND qty <= ?)
                     )
                     """,
-                    (row[5], row[6], row[7], row[8], row[0], row[8], row[5], row[8]),
+                    (row[5], row[6], row[7], row[8], row[0], row[8], row[5], row[8], row[5]),
                 )
                 if upd.rowcount == 1:
                     accepted += 1
@@ -1051,35 +1058,35 @@ def ingest_health_auto_export_payload(
                 else:
                     skipped_dup += 1
 
-        for row in hr_rows:
-            cur = conn.execute(
+        if hr_rows:
+            before = conn.total_changes
+            conn.executemany(
                 """
                 INSERT OR IGNORE INTO health_hr_minutes (
                     dedup_key, date, minute_iso, bpm,
                     source_id, device_name, available_at, ingested_at, delivery_id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                row,
+                hr_rows,
             )
-            if cur.rowcount == 1:
-                accepted += 1
-            else:
-                skipped_dup += 1
+            inserted = conn.total_changes - before
+            accepted += inserted
+            skipped_dup += len(hr_rows) - inserted
 
-        for row in bp_rows:
-            cur = conn.execute(
+        if bp_rows:
+            before = conn.total_changes
+            conn.executemany(
                 """
                 INSERT OR IGNORE INTO health_blood_pressure (
                     dedup_key, date, measured_at, systolic_mmhg, diastolic_mmhg, pulse_bpm,
                     source_id, device_name, available_at, ingested_at, delivery_id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                row,
+                bp_rows,
             )
-            if cur.rowcount == 1:
-                accepted += 1
-            else:
-                skipped_dup += 1
+            inserted = conn.total_changes - before
+            accepted += inserted
+            skipped_dup += len(bp_rows) - inserted
 
         status = "imported" if accepted > 0 or skipped_dup > 0 else "empty"
         details = {
@@ -1244,85 +1251,100 @@ def ingest_mind_monitor_csv(
         conn.close()
 
     try:
-        decoded_text = csv_bytes.decode("utf-8-sig")
+        with io.TextIOWrapper(io.BytesIO(csv_bytes), encoding="utf-8-sig", newline="") as text_stream:
+            reader = csv.reader(text_stream)
+            raw_headers = next(reader, None)
+            if not raw_headers:
+                raise ValidationError("Mind Monitor CSV is missing header row")
+
+            headers = [h.strip() for h in raw_headers]
+            header_idx = {h.lower(): idx for idx, h in enumerate(headers)}
+
+            ts_idx = header_idx.get("timestamp")
+            if ts_idx is None:
+                raise ValidationError("Mind Monitor CSV missing required 'TimeStamp' column")
+
+            eeg_idxs = [
+                header_idx[k]
+                for k in ("raw_tp9", "raw_af7", "raw_af8", "raw_tp10")
+                if k in header_idx
+            ]
+            if not eeg_idxs:
+                raise ValidationError("Mind Monitor CSV missing required RAW_TP9..RAW_TP10 EEG columns")
+            eeg_cols = [headers[idx] for idx in eeg_idxs]
+
+            optics_idxs = [
+                idx for idx, h in enumerate(headers) if h.lower().startswith(("optics", "fnirs", "ppg_"))
+            ]
+            optics_cols = [headers[idx] for idx in optics_idxs]
+            motion_idxs = [
+                idx for idx, h in enumerate(headers) if h.lower().startswith(("accelerometer_", "gyro_"))
+            ]
+            motion_cols = [headers[idx] for idx in motion_idxs]
+            hsi_idxs = [
+                header_idx[k]
+                for k in ("hsi_tp9", "hsi_af7", "hsi_af8", "hsi_tp10")
+                if k in header_idx
+            ]
+            elements_idx = header_idx.get("elements")
+
+            first_dt: datetime | None = None
+            last_dt: datetime | None = None
+            total_rows = 0
+            eeg_valid_rows = 0
+            optics_valid_rows = 0
+            motion_valid_rows = 0
+            hsi_checks = 0
+            hsi_good = 0
+            markers_count = 0
+
+            for row in reader:
+                row_len = len(row)
+                if row_len == 0:
+                    continue
+                ts_val = row[ts_idx] if ts_idx < row_len else None
+                dt = _parse_flexible_datetime(ts_val, tz_offset_minutes=tz_offset_minutes)
+                if dt is not None:
+                    if first_dt is None or dt < first_dt:
+                        first_dt = dt
+                    if last_dt is None or dt > last_dt:
+                        last_dt = dt
+
+                if elements_idx is not None and elements_idx < row_len and row[elements_idx].strip():
+                    markers_count += 1
+
+                has_eeg = False
+                for idx in eeg_idxs:
+                    if idx < row_len and _safe_float(row[idx]) is not None:
+                        has_eeg = True
+                        break
+                if has_eeg:
+                    eeg_valid_rows += 1
+
+                if optics_idxs:
+                    for idx in optics_idxs:
+                        if idx < row_len and _safe_float(row[idx]) is not None:
+                            optics_valid_rows += 1
+                            break
+
+                if motion_idxs:
+                    for idx in motion_idxs:
+                        if idx < row_len and _safe_float(row[idx]) is not None:
+                            motion_valid_rows += 1
+                            break
+
+                if hsi_idxs and has_eeg:
+                    for idx in hsi_idxs:
+                        if idx < row_len:
+                            hv = _safe_float(row[idx])
+                            if hv is not None:
+                                hsi_checks += 1
+                                if hv <= 2.0:
+                                    hsi_good += 1
+
+                total_rows += 1
     except UnicodeDecodeError as exc:
         raise ValidationError(f"Mind Monitor CSV must be UTF-8 encoded: {exc}") from exc
-
-    try:
-        reader = csv.DictReader(io.StringIO(decoded_text))
-        if not reader.fieldnames:
-            raise ValidationError("Mind Monitor CSV is missing header row")
-
-        headers = [h.strip() for h in reader.fieldnames if isinstance(h, str)]
-        header_map = {h.lower(): h for h in headers}
-
-        ts_col = header_map.get("timestamp")
-        if ts_col is None:
-            raise ValidationError("Mind Monitor CSV missing required 'TimeStamp' column")
-
-        eeg_cols = [
-            header_map[k]
-            for k in ("raw_tp9", "raw_af7", "raw_af8", "raw_tp10")
-            if k in header_map
-        ]
-        if not eeg_cols:
-            raise ValidationError("Mind Monitor CSV missing required RAW_TP9..RAW_TP10 EEG columns")
-
-        optics_cols = [h for h in headers if h.lower().startswith(("optics", "fnirs", "ppg_"))]
-        motion_cols = [h for h in headers if h.lower().startswith(("accelerometer_", "gyro_"))]
-        hsi_cols = [
-            header_map[k]
-            for k in ("hsi_tp9", "hsi_af7", "hsi_af8", "hsi_tp10")
-            if k in header_map
-        ]
-        elements_col = header_map.get("elements")
-
-        first_dt: datetime | None = None
-        last_dt: datetime | None = None
-        total_rows = 0
-        eeg_valid_rows = 0
-        optics_valid_rows = 0
-        motion_valid_rows = 0
-        hsi_checks = 0
-        hsi_good = 0
-        markers_count = 0
-
-        for row in reader:
-            if not isinstance(row, Mapping):
-                continue
-            ts_val = row.get(ts_col)
-            dt = _parse_flexible_datetime(ts_val, tz_offset_minutes=tz_offset_minutes)
-            if dt is not None:
-                if first_dt is None or dt < first_dt:
-                    first_dt = dt
-                if last_dt is None or dt > last_dt:
-                    last_dt = dt
-
-            if elements_col and str(row.get(elements_col) or "").strip():
-                markers_count += 1
-
-            eeg_vals = [_safe_float(row.get(c)) for c in eeg_cols]
-            has_eeg = any(v is not None for v in eeg_vals)
-            if has_eeg:
-                eeg_valid_rows += 1
-
-            if optics_cols:
-                if any(_safe_float(row.get(c)) is not None for c in optics_cols):
-                    optics_valid_rows += 1
-
-            if motion_cols:
-                if any(_safe_float(row.get(c)) is not None for c in motion_cols):
-                    motion_valid_rows += 1
-
-            if hsi_cols and has_eeg:
-                for hc in hsi_cols:
-                    hv = _safe_float(row.get(hc))
-                    if hv is not None:
-                        hsi_checks += 1
-                        if hv <= 2.0:
-                            hsi_good += 1
-
-            total_rows += 1
     except csv.Error as exc:
         raise ValidationError(f"Malformed Mind Monitor CSV: {exc}") from exc
 
@@ -1959,19 +1981,24 @@ def ingest_shortcut_payload(
         raise ValidationError("Shortcut payload exceeds maximum size limit")
     payload_sha = hashlib.sha256(canonical_bytes).hexdigest()
 
-    eff_delivery_id = (
-        delivery_id.strip()
-        if isinstance(delivery_id, str) and delivery_id.strip()
-        else f"shortcut:{payload_sha[:24]}"
-    )
-    if len(eff_delivery_id) > 128:
-        raise ValidationError("delivery_id exceeds maximum length (128)")
-
     civil_date, eff_dt = _resolve_shortcut_civil_date(
         payload.get("date"),
         payload.get("day_offset"),
         tz_offset_minutes=tz_offset_minutes,
     )
+    raw_date_val = payload.get("date")
+    has_explicit_date = bool(raw_date_val.strip() if isinstance(raw_date_val, str) else raw_date_val)
+    eff_delivery_id = (
+        delivery_id.strip()
+        if isinstance(delivery_id, str) and delivery_id.strip()
+        else (
+            f"shortcut:{payload_sha[:24]}"
+            if has_explicit_date
+            else f"shortcut:{civil_date}:{payload_sha[:20]}"
+        )
+    )
+    if len(eff_delivery_id) > 128:
+        raise ValidationError("delivery_id exceeds maximum length (128)")
     now_iso = utc_now_iso()
     available_iso = eff_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
@@ -2448,10 +2475,20 @@ def ingest_neurolab_session_payload(
         p_flag = f"preset:{sanitized_summary['muse_preset']}"
         if p_flag not in flags:
             flags.append(p_flag)
+    if (sanitized_summary.get("ble_disconnect_count") or 0) > 0 and "ble_disconnected_mid_night" not in flags:
+        flags.append("ble_disconnected_mid_night")
     if subj_before is not None and "subjective_before" not in sanitized_summary:
         sanitized_summary["subjective_before"] = subj_before
     if subj_after is not None and "subjective_after" not in sanitized_summary:
         sanitized_summary["subjective_after"] = subj_after
+
+    clean_epochs = sanitize_sensor_epochs(payload.get("epochs"), tz_offset_minutes=tz_offset_minutes)
+    raw_markers_src = payload.get("phase_markers")
+    if not isinstance(raw_markers_src, list) and isinstance(raw_summary, Mapping):
+        raw_markers_src = raw_summary.get("phase_markers")
+    clean_markers = sanitize_phase_markers(raw_markers_src, tz_offset_minutes=tz_offset_minutes, default_source="live")
+    if not clean_markers and isinstance(sanitized_summary.get("session_tags"), list):
+        clean_markers = _extract_markers_from_session_tags(sanitized_summary.get("session_tags"))
 
     # Strictly sanitized technical manifest — zero personal free-text notes
     clean_manifest: dict[str, Any] = {
@@ -2481,6 +2518,10 @@ def ingest_neurolab_session_payload(
     }
     if isinstance(raw_summary, Mapping) and sanitized_summary:
         clean_manifest["summary"] = sanitized_summary
+    if clean_epochs:
+        clean_manifest["epochs"] = clean_epochs
+    if clean_markers:
+        clean_manifest["phase_markers"] = clean_markers
     manifest_bytes = json.dumps(clean_manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload_sha = hashlib.sha256(manifest_bytes).hexdigest()
 
@@ -2497,14 +2538,6 @@ def ingest_neurolab_session_payload(
         if payload.get("trial_id")
         else None
     ) or None
-
-    clean_epochs = sanitize_sensor_epochs(payload.get("epochs"), tz_offset_minutes=tz_offset_minutes)
-    raw_markers_src = payload.get("phase_markers")
-    if not isinstance(raw_markers_src, list) and isinstance(raw_summary, Mapping):
-        raw_markers_src = raw_summary.get("phase_markers")
-    clean_markers = sanitize_phase_markers(raw_markers_src, tz_offset_minutes=tz_offset_minutes, default_source="live")
-    if not clean_markers and isinstance(sanitized_summary.get("session_tags"), list):
-        clean_markers = _extract_markers_from_session_tags(sanitized_summary.get("session_tags"))
 
     now_iso = utc_now_iso()
     conn, resolved_db = _open_rw_live_db(live_db_path)
@@ -2832,7 +2865,27 @@ _SENSOR_SUMMARY_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
     "battery_tte_hours_est": (0.0, 100.0),
     "battery_remaining_mah": (0.0, 5000.0),
     "battery_capacity_mah": (0.0, 5000.0),
+    "ble_first_drop_elapsed_sec": (0.0, 86400.0),
+    "ble_first_drop_battery_pct": (0.0, 100.0),
+    "ble_last_recovery_gap_sec": (0.0, 86400.0),
+    "ble_last_discovered_age_sec": (0.0, 86400.0),
+    "ble_last_rssi": (-127.0, 20.0),
 }
+_ALLOWED_BLE_DROP_REASONS: frozenset[str] = frozenset(
+    {
+        "none",
+        "recovered",
+        "headband_disappeared_from_ble",
+        "headband_seen_not_connecting",
+        "connect_timeout_loop",
+        "silent_stream_watchdog",
+        "preset_switch_timeout",
+        "gatt_error",
+        "disconnect_unknown",
+    }
+)
+_ALLOWED_BLE_ALERT_MODES: frozenset[str] = frozenset({"quiet", "alarm", "off"})
+_SAFE_HW_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 _APNS_HEX_RE = re.compile(r"^[0-9a-fA-F]{32,200}$")
 _MAX_SESSION_EPOCHS = 1800
 _MAX_SESSION_MARKERS = 64
@@ -2867,6 +2920,7 @@ _EPOCH_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
     "posture_left_pct": (0.0, 100.0),
     "posture_right_pct": (0.0, 100.0),
     "posture_prone_pct": (0.0, 100.0),
+    "accel_dyn_g_mean": (0.0, 10.0),
 }
 _TAG_ELAPSED_RE = re.compile(r"^#?([A-Za-z0-9_.-]{1,48})\s*\((\d{1,3}):(\d{2})")
 
@@ -2912,16 +2966,25 @@ def sanitize_sensor_epochs(
             ("eeg_samples_total", 1_000_000_000),
             ("optics_samples_total", 1_000_000_000),
             ("posture_turns", 10_000),
+            ("ble_live", 1),
+            ("reconnect_attempts", 10_000),
         ):
             iv = raw.get(i_key)
-            if isinstance(iv, int) and not isinstance(iv, bool) and 0 <= iv <= hi_val:
+            if isinstance(iv, bool):
+                if i_key == "ble_live":
+                    metrics[i_key] = 1 if iv else 0
+            elif isinstance(iv, int) and 0 <= iv <= hi_val:
                 metrics[i_key] = int(iv)
+        if "posture_turns" not in metrics:
+            raw_turns = raw.get("turns_in_epoch")
+            if isinstance(raw_turns, int) and not isinstance(raw_turns, bool) and 0 <= raw_turns <= 10_000:
+                metrics["posture_turns"] = int(raw_turns)
 
         dom_state = str(raw.get("dominant_state") or "").strip().lower()
         if dom_state in _ALLOWED_EPOCH_STATES:
             metrics["dominant_state"] = dom_state
 
-        dom_pos = str(raw.get("dominant_posture") or "").strip().lower()
+        dom_pos = str(raw.get("dominant_posture") or raw.get("posture") or "").strip().lower()
         if dom_pos in _ALLOWED_SLEEP_POSTURES:
             metrics["dominant_posture"] = dom_pos
 
@@ -3145,6 +3208,18 @@ def sanitize_sensor_summary(raw_summary: Mapping[str, Any] | None) -> dict[str, 
         "posture_turns_count",
         "battery_current_samples",
         "disk_flushes_count",
+        "ble_disconnect_count",
+        "ble_reconnect_count",
+        "ble_reconnect_attempts_total",
+        "ble_scan_starts",
+        "ble_scan_sightings_after_drop",
+        "ble_connect_timeouts",
+        "ble_watchdog_nudges",
+        "ble_watchdog_reconnects",
+        "ble_preset_timeouts",
+        "ble_error_count",
+        "ble_last_error_code",
+        "ble_protocol_version",
     ):
         val = raw_summary.get(int_key)
         if isinstance(val, int) and not isinstance(val, bool) and 0 <= val <= 1_000_000:
@@ -3159,6 +3234,27 @@ def sanitize_sensor_summary(raw_summary: Mapping[str, Any] | None) -> dict[str, 
         clean_posture = raw_posture.strip().lower()
         if clean_posture in _ALLOWED_SLEEP_POSTURES:
             out["dominant_posture"] = clean_posture
+    raw_drop_pos = raw_summary.get("ble_last_drop_posture")
+    if isinstance(raw_drop_pos, str):
+        clean_dp = raw_drop_pos.strip().lower()
+        if clean_dp in _ALLOWED_SLEEP_POSTURES:
+            out["ble_last_drop_posture"] = clean_dp
+    raw_drop_reason = raw_summary.get("ble_drop_reason")
+    if isinstance(raw_drop_reason, str):
+        clean_dr = raw_drop_reason.strip().lower()
+        if clean_dr in _ALLOWED_BLE_DROP_REASONS:
+            out["ble_drop_reason"] = clean_dr
+    raw_alert_mode = raw_summary.get("ble_alert_mode")
+    if isinstance(raw_alert_mode, str):
+        clean_am = raw_alert_mode.strip().lower()
+        if clean_am in _ALLOWED_BLE_ALERT_MODES:
+            out["ble_alert_mode"] = clean_am
+    for ver_key in ("muse_fw_version", "muse_ble_fw_version", "muse_hw_version", "ble_last_error_type"):
+        rv = raw_summary.get(ver_key)
+        if isinstance(rv, str):
+            sv = rv.strip()
+            if sv and _SAFE_HW_VERSION_RE.fullmatch(sv):
+                out[ver_key] = sv
     for f_key, (lo, hi) in _SENSOR_SUMMARY_FLOAT_BOUNDS.items():
         if f_key not in raw_summary or raw_summary[f_key] is None:
             continue
@@ -3258,6 +3354,14 @@ def ingest_sensor_session_payload(
     ) or None
 
     summary = sanitize_sensor_summary(payload.get("summary") if isinstance(payload.get("summary"), Mapping) else payload)
+    clean_epochs = sanitize_sensor_epochs(payload.get("epochs"), tz_offset_minutes=tz_offset_minutes)
+    raw_markers_src = payload.get("phase_markers")
+    if not isinstance(raw_markers_src, list) and isinstance(payload.get("summary"), Mapping):
+        raw_markers_src = payload["summary"].get("phase_markers")
+    clean_markers = sanitize_phase_markers(raw_markers_src, tz_offset_minutes=tz_offset_minutes, default_source="live")
+    if not clean_markers and isinstance(summary.get("session_tags"), list):
+        clean_markers = _extract_markers_from_session_tags(summary.get("session_tags"))
+
     clean_doc = {
         "schema_version": 1,
         "source_kind": "sensor_session",
@@ -3276,6 +3380,10 @@ def ingest_sensor_session_payload(
         "recording_status": recording_status,
         "summary": summary,
     }
+    if clean_epochs:
+        clean_doc["epochs"] = clean_epochs
+    if clean_markers:
+        clean_doc["phase_markers"] = clean_markers
     manifest_bytes = json.dumps(clean_doc, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload_sha = hashlib.sha256(manifest_bytes).hexdigest()
     eff_delivery_id = (
@@ -3335,13 +3443,6 @@ def ingest_sensor_session_payload(
                 now_iso,
             ),
         )
-        clean_epochs = sanitize_sensor_epochs(payload.get("epochs"), tz_offset_minutes=tz_offset_minutes)
-        raw_markers_src = payload.get("phase_markers")
-        if not isinstance(raw_markers_src, list) and isinstance(payload.get("summary"), Mapping):
-            raw_markers_src = payload["summary"].get("phase_markers")
-        clean_markers = sanitize_phase_markers(raw_markers_src, tz_offset_minutes=tz_offset_minutes, default_source="live")
-        if not clean_markers and isinstance(summary.get("session_tags"), list):
-            clean_markers = _extract_markers_from_session_tags(summary.get("session_tags"))
         epochs_saved = _upsert_session_epochs_tx(conn, session_id=session_id, epochs=clean_epochs, now_iso=now_iso)
         markers_saved = _upsert_session_markers_tx(
             conn,
@@ -3788,6 +3889,9 @@ def ingest_cognitive_assessment_payload(
                 "measured_at": measured_iso,
                 "primary_score": round(score, 2),
                 "metrics": metrics,
+                "linked_session_id": linked_sid,
+                "linked_trial_id": linked_tid,
+                "source_id": source_id,
             },
             sort_keys=True,
         ).encode("utf-8")
@@ -3797,10 +3901,38 @@ def ingest_cognitive_assessment_payload(
         if isinstance(delivery_id, str) and delivery_id.strip()
         else f"asmt:{assessment_id}:{payload_sha[:12]}"
     )
+    if len(eff_delivery_id) > 128:
+        raise ValidationError("delivery_id exceeds maximum length (128)")
 
     conn, resolved_db = _open_rw_live_db(live_db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT * FROM ingest_receipts WHERE delivery_id = ?",
+            (eff_delivery_id,),
+        ).fetchone()
+        if existing is not None:
+            conn.execute("ROLLBACK")
+            if existing["payload_sha256"] != payload_sha:
+                raise ValidationError(
+                    "delivery_id conflict: different cognitive assessment payload submitted under existing delivery_id"
+                )
+            resp = _receipt_response(existing, resolved_db=resolved_db, replayed=True)
+            resp.update(
+                {
+                    "assessment_id": assessment_id,
+                    "date": local_date,
+                    "kind": kind,
+                    "measured_at": measured_iso,
+                    "primary_score": round(score, 2),
+                    "primary_unit": primary_unit,
+                    "metrics": metrics,
+                    "linked_session_id": linked_sid,
+                    "linked_trial_id": linked_tid,
+                    "not_a_diagnosis": True,
+                }
+            )
+            return resp
         conn.execute(
             """
             INSERT OR REPLACE INTO cognitive_assessments (
@@ -3824,7 +3956,7 @@ def ingest_cognitive_assessment_payload(
         )
         conn.execute(
             """
-            INSERT OR IGNORE INTO ingest_receipts (
+            INSERT INTO ingest_receipts (
                 delivery_id, source_kind, status,
                 records_accepted, records_skipped_duplicate, records_rejected,
                 payload_sha256, received_at, details_json
@@ -3849,6 +3981,9 @@ def ingest_cognitive_assessment_payload(
     _chmod_0600_best_effort(resolved_db)
     return {
         "ok": True,
+        "replayed": False,
+        "delivery_id": eff_delivery_id,
+        "payload_sha256": payload_sha,
         "assessment_id": assessment_id,
         "date": local_date,
         "kind": kind,
